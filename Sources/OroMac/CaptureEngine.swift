@@ -150,6 +150,6 @@ extension AudioObjectID {
 
     func first<T: Numeric>(_ selector: AudioObjectPropertySelector,
                            _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> T? {
-        all(selector, scope).first
+        (all(selector, scope) as [T]).first
     }
 }
