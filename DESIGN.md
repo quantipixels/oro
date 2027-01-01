@@ -6,7 +6,7 @@ How Oro looks and moves, and why. The values live in `Sources/Oro/Design.swift` 
 
 - **Rose `#F06C9B`** is the brand. It means listening. On the pill it is deeper on light glass (`#D3266A`) and lighter on dark (`#FF7DAA`), and shows only while Oro hears you.
 - **Windows take no rose.** History and Settings use your Mac's own accent. In light mode a status dot on a window gets a darker outline of its own colour (rose's is `#B0124A`) so each reaches 3:1.
-- **The app icon** is five white bars with round ends on a tile running from `#F58BB1` through `#D0507F` to plum `#5A1E4A`, with a light inner rim, on Apple's icon grid. The icon is also the logo.
+- **The app icon** is a blush wave and cursor (`#FFD3E1`) with round ends and joins on a tile running from `#753064` to plum `#43163B` (solid from 0.7 to 1.0), with a light inner rim (1.2 wide; white at 0.5, 0.06 and 0.22), on Apple's icon grid. The icon is also the logo.
 - **On the pill**, the shape says the state. Text, the writing lines and the tick are the main text colour (black .86 or white .9), the text cursor is your system accent, and the exclamation mark is warn (`#B25000` light, `#FFB04A` dark).
 - **Status** has one colour per state, shown as a dot on Settings’ Model & Engine page:
 
@@ -19,7 +19,7 @@ How Oro looks and moves, and why. The values live in `Sources/Oro/Design.swift` 
 | Failed | system red | no |
 | Done | system green | no |
 
-- The menu-bar icon is the icon's five bars while ready, in the menu bar's own black or white, and the same bars in rose while listening. Other states have their own symbols.
+- The menu-bar icon is the wave-and-cursor mark (19 × 16) at full height (step 8) while ready, in the menu bar's own black or white, and the same mark in rose while listening. While listening it steps through 9 cached frames (0–8), moving one step every 0.04 s toward the voice level; with Reduce Motion it stays at step 8 and changes only colour. Other states have their own symbols.
 
 ## Materials
 
@@ -59,6 +59,6 @@ Settings → General → Show floating overlay turns the pill off, except while 
 ## Motion
 
 - The pill rises 8 points into place and sinks back the same way, in 0.22 s with no bounce. A new message during the sink brings it straight back.
-- Strokes move from one shape to the next in 0.25 s with no bounce, and follow speech in 0.08 s. Messages stay up for 1.5 s, and "Pasted" for 1 s.
+- Strokes move from one shape to the next in 0.25 s with no bounce, and follow speech in 0.08 s. The menu-bar wave steps between 9 cached frames (0–8) at one step every 0.04 s while listening and resets to step 8 when listening stops. Messages stay up for 1.5 s, and "Pasted" for 1 s.
 - Nothing is redrawn while the pill is still or hidden.
-- With Reduce Motion, the pill fades instead of moving, shapes swap at once (the wave still follows your voice) and dots stop pulsing.
+- With Reduce Motion, the pill fades instead of moving, shapes swap at once (the wave still follows your voice), the menu-bar icon stays at step 8 and changes only colour, and dots stop pulsing.

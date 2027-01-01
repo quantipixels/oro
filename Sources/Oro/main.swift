@@ -19,13 +19,13 @@ enum HotkeyWatchdog {
     }
 }
 
-/// Menu-bar image for `symbol`: Oro's bars, rose while listening, or a template symbol.
+/// Menu-bar image for `symbol`: Oro's wave and cursor, rose while listening, or a template symbol.
 /// The rose is drawn into the image: a tint on the status button (`contentTintColor`) drops
-/// that icon out of the menu bar. A name macOS does not have falls back to the bars, so the
+/// that icon out of the menu bar. A name macOS does not have falls back to the mark, so the
 /// button is never handed nil.
-func menuBarImage(symbol: String, listening: Bool) -> NSImage {
+func menuBarImage(symbol: String, listening: Bool, step: Int = Config.Recording.menuWaveMaxStep) -> NSImage {
     guard symbol != Brand.barsSymbol, let image = NSImage(systemSymbolName: symbol, accessibilityDescription: Brand.name)
-    else { return Brand.barsImage(listening: listening) }
+    else { return Brand.barsImage(listening: listening, step: step) }
     image.isTemplate = true
     return image
 }
@@ -54,12 +54,15 @@ final class Oro: NSObject, NSApplicationDelegate {
     let history = History()
     let overlay = Overlay()
     /// The icon Oro last asked for; a problem the pill isn't showing is drawn over it.
-    private var icon = (symbol: Brand.busySymbol, listening: false)
+    private var icon = (symbol: Brand.busySymbol, listening: false, step: Config.Recording.menuWaveMaxStep)
+    private var menuWave = MenuBarWave()
+    private var menuWaveTimer: Timer?
     let outputMute = OutputMute()
     let updater = Updater()
     let permissions = Permissions()
     lazy var hotkeys = HotkeyListener(hotkey: settings.hotkey)
     let levelMeter = LevelMeterThrottle(interval: Config.Recording.meterInterval)
+    let menuLevelMeter = LevelMeterThrottle(interval: Config.Recording.menuMeterInterval)
     let speech: Speech  // made before any task can use it: a lazy one could be made twice, by two tasks at once
     private let listeningChanges = SerialQueue()  // so quick switches reach `speech` in order
     var ready: Bool { machine.model == .ready }
@@ -96,6 +99,7 @@ final class Oro: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         hotkeyWatchdog?.invalidate()
+        stopMenuWaveTimer()
         stopWaitingForClick()
         outputMute.restore()
         send(.quit)  // finished takes still waiting their turn go to History
@@ -456,7 +460,10 @@ final class Oro: NSObject, NSApplicationDelegate {
                 self?.send(.targetWaitElapsed(id))
             }
         case .showListening:
+            menuWave.reset()
+            menuLevelMeter.reset()
             setIcon(Brand.barsSymbol, listening: true)
+            startMenuWave()
             overlay.model.keyName = settings.hotkey.capName
             overlay.show(.listening)
         case .showSwitched(let name):
@@ -567,7 +574,8 @@ final class Oro: NSObject, NSApplicationDelegate {
     private func startMicrophone(for take: Take) {
         take.stages.begin(.keyToAudio)
         levelMeter.reset()
-        let meter = levelMeter, id = take.id
+        menuLevelMeter.reset()
+        let meter = levelMeter, menuMeter = menuLevelMeter, id = take.id
         // The listener's closures run off the main thread; the take is only used back on it.
         nonisolated(unsafe) let failing = take
         microphone.open(input: settings.microphone, listener: MicListener(
@@ -576,9 +584,16 @@ final class Oro: NSObject, NSApplicationDelegate {
                 take.stages.end(.keyToAudio)
             },
             level: { rms in
-                guard let emitted = meter.push(CGFloat(min(1, rms * Config.Recording.levelGain))) else { return }
-                DispatchQueue.main.async {
-                    if self.machine.listening == id { self.overlay.model.push(emitted) }
+                let normalized = CGFloat(min(1, rms * Config.Recording.levelGain))
+                if let emitted = meter.push(normalized) {
+                    DispatchQueue.main.async {
+                        if self.machine.listening == id { self.overlay.model.push(emitted) }
+                    }
+                }
+                if let menuEmitted = menuMeter.push(normalized) {
+                    DispatchQueue.main.async {
+                        if self.machine.listening == id { self.menuWave.setLevel(menuEmitted) }
+                    }
                 }
             },
             event: { event in
@@ -880,15 +895,46 @@ final class Oro: NSObject, NSApplicationDelegate {
     /// while listening, when it turns rose. The rose is in the image; tinting the
     /// button itself clears the icon on the menu bar.
     func setIcon(_ symbol: String, listening: Bool = false) {
-        icon = (symbol, listening)
+        if !listening {
+            stopMenuWaveTimer()
+            menuWave.reset()
+        }
+        icon = (symbol, listening, listening ? menuWave.step : Config.Recording.menuWaveMaxStep)
+        drawIcon()
+    }
+
+    private func startMenuWave() {
+        stopMenuWaveTimer()
+        let timer = Timer(timeInterval: Config.Recording.menuMeterInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stepMenuWave() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        menuWaveTimer = timer
+    }
+
+    private func stopMenuWaveTimer() {
+        menuWaveTimer?.invalidate()
+        menuWaveTimer = nil
+    }
+
+    private func stepMenuWave() {
+        guard machine.isListening else {
+            stopMenuWaveTimer()
+            menuWave.reset()
+            return
+        }
+        let next = menuWave.tick(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        guard next != icon.step else { return }
+        icon.step = next
         drawIcon()
     }
 
     private func drawIcon() {
         guard let button = statusItem.button else { return }
         let look = menuBarLook(symbol: icon.symbol, listening: icon.listening, problem: overlay.problem)
+        let step = look.listening ? icon.step : Config.Recording.menuWaveMaxStep
         button.contentTintColor = nil
-        button.image = menuBarImage(symbol: look.symbol, listening: look.listening)
+        button.image = menuBarImage(symbol: look.symbol, listening: look.listening, step: step)
         button.toolTip = overlay.problem
         button.setAccessibilityLabel(look.label)
     }
