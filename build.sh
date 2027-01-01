@@ -52,6 +52,7 @@ cat > Oro.app/Contents/Info.plist <<PLIST
 <plist version="1.0"><dict>
   <key>CFBundleIdentifier</key><string>com.quantipixels.oro</string>
   <key>CFBundleName</key><string>Oro</string>
+  <key>CFBundleDisplayName</key><string>Ọ̀rọ̀</string>
   <key>CFBundleExecutable</key><string>Oro</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>

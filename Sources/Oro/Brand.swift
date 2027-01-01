@@ -4,7 +4,7 @@ import AppKit
 /// The app icon is drawn from these values at build time, unless
 /// Brand/AppIcon.png exists (1024×1024), which is used instead.
 enum Brand {
-    static let name = "Oro"
+    static let name = "Ọ̀rọ̀"
 
     /// Oro's colour. It means "listening" and nothing else.
     static let accent = NSColor(srgbRed: 0.94, green: 0.42, blue: 0.61, alpha: 1)       // rose #F06C9B

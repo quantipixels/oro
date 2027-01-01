@@ -158,7 +158,7 @@ final class PanelTests: XCTestCase {
         XCTAssertEqual(header(), .hint(verb: "Hold", key: "right ⌥"))
         XCTAssertEqual(header(mode: .toggle, key: "fn"), .hint(verb: "Press", key: "fn"))
         XCTAssertEqual(header(ready: false), .status("Loading X…"))
-        let paste = "Oro can’t paste yet", hear = "Oro can’t hear you yet"
+        let paste = "\(Brand.name) can’t paste yet", hear = "\(Brand.name) can’t hear you yet"
         XCTAssertEqual(header(ax: .notAllowed, ready: false), .blocked(title: paste, detail: "Accessibility is turned off"))
         XCTAssertEqual(header(ax: .allowedButHotkeyOff), .blocked(title: paste, detail: "Hotkey isn’t running"))
         XCTAssertEqual(header(mic: false), .blocked(title: hear, detail: "Microphone is turned off"))
@@ -215,8 +215,8 @@ final class PanelTests: XCTestCase {
         XCTAssertEqual(rows.filter { if case .copy = $0 { true } else { false } }.count, 4)
         for action in [PanelAction.copyLast, .showAll, .settings, .more] { XCTAssertTrue(rows.contains(action), "\(action)") }
         XCTAssertEqual(full.more.compactMap(\.action), [.installUpdate, .editWords, .whatsNew, .checkForUpdates, .quit])
-        XCTAssertTrue(full.more.contains { $0.title == "Oro 1.0" })
-        XCTAssertEqual(full.more.first?.title, "Install Oro 9.9…")
+        XCTAssertTrue(full.more.contains { $0.title == "\(Brand.name) 1.0" })
+        XCTAssertEqual(full.more.first?.title, "Install \(Brand.name) 9.9…")
         full.updating = "Downloading…"
         XCTAssertEqual(full.more.compactMap(\.action), [.editWords, .whatsNew, .quit])
         XCTAssertEqual(state(0).actions(open: nil), [.microphones, .models, .settings, .more])

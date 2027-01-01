@@ -260,14 +260,14 @@ struct PermissionsPage: View {
     private var guide: String {
         var steps: [String] = []
         if !facts.micAllowed && facts.microphone != .notDetermined {
-            steps.append("Microphone: in the list that opens, turn on \(Brand.name).")
+            steps.append("Microphone: in the list that opens, turn on Oro.")
         }
         switch facts.accessibility {
         case .working: break
         case .notAllowed:
-            steps.append("Accessibility: click Fix…, then turn on \(Brand.name) in \(Self.accessibilityList).")
+            steps.append("Accessibility: click Fix…, then turn on Oro in \(Self.accessibilityList).")
         case .allowedButHotkeyOff:
-            steps.append("Accessibility: click Fix…, then turn \(Brand.name) back on in \(Self.accessibilityList). macOS may be holding an old entry.")
+            steps.append("Accessibility: click Fix…, then turn Oro back on in \(Self.accessibilityList). macOS may be holding an old entry.")
         }
         return steps.joined(separator: "\n")
     }
