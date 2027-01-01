@@ -32,6 +32,8 @@ jobs:
           xcodebuild -version
           swift --version
       - name: Lint
-        run: swiftlint lint --strict
+        run: |
+          command -v swiftlint >/dev/null || brew install swiftlint
+          swiftlint lint --strict
       - name: Run swift test
         run: swift test
