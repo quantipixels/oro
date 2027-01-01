@@ -24,12 +24,12 @@ rm -rf Oro.app
 mkdir -p Oro.app/Contents/MacOS
 cp .build/release/Oro Oro.app/Contents/MacOS/Oro
 mkdir -p Oro.app/Contents/Resources
-cp "Vendor/TINYASR_LICENSE" "Vendor/THIRD_PARTY_NOTICES.md" "Oro.app/Contents/Resources/"
+cp THIRD_PARTY_NOTICES.md Oro.app/Contents/Resources/
 # The app shows these notes after updating and from What's New in the menu.
 if [ -f "releases/$version.md" ]; then cp "releases/$version.md" Oro.app/Contents/Resources/WhatsNew.md; fi
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-# Bundle verified TinyASR weights (not committed to git; see Vendor/THIRD_PARTY_NOTICES.md).
+# Bundle verified TinyASR weights (not committed to git; see THIRD_PARTY_NOTICES.md).
 tinyasr_commit=c2e03f26442ab2e4b9e14c3919a85eede2f86d84
 tinyasr_base_url="https://raw.githubusercontent.com/dkaraush/tinyasr/$tinyasr_commit/models"
 tinyasr_cache=${ORO_TINYASR_DIR:-"$HOME/Library/Caches/Oro/tinyasr"}

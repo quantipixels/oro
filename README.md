@@ -6,7 +6,7 @@ Oro is offline dictation for the macOS menu bar. Press a hotkey, speak, and the 
 
 ## Install
 
-Oro needs macOS 14 or later.
+Oro needs an Apple Silicon Mac running macOS 14 or later.
 
 1. Download `Oro-<version>.dmg` from [GitHub Releases](https://github.com/quantipixels/oro/releases).
 2. Open it and drag Oro to Applications.
@@ -95,4 +95,4 @@ It signs with `ORO_SIGN_IDENTITY` if set, else your Apple Development certificat
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
