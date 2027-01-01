@@ -1,6 +1,6 @@
 # Coding standards
 
-Judgement calls a reviewer checks in Oro. Mechanical checks are in `build.sh` and `.github/workflows/pr.yml`.
+Judgement calls a reviewer checks in Oro. Mechanical checks are in `scripts/check.sh` (called by `build.sh` and `.github/workflows/test.yml`), and pull request checks are in `.github/workflows/pr.yml`.
 
 - **Design values, not raw ones.** Views use names from `Design.swift` and `Brand.swift`. A new colour, opacity, size or timing is added there first, then shown in `Brand/design-system.html`.
 - **Rose means listening.** Use rose for listening and the brand; windows follow the system accent. Status colours come from `Status`, one per state.

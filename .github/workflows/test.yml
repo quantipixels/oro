@@ -1,0 +1,37 @@
+# Runs source guards and swift test on ready same-repo pull requests.
+name: Test
+
+"on":
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: test-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # Drafts wait, and fork pull requests never run.
+    if: >-
+      github.event.pull_request.draft != true &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Print toolchain versions
+        run: |
+          xcodebuild -version
+          swift --version
+      - name: Run static guards
+        run: ./scripts/check.sh
+      - name: Run swift test
+        run: swift test
