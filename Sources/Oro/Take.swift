@@ -26,12 +26,6 @@ final class Take {
         self.id = id
     }
 
-    /// Thread-safe access to accumulated 16 kHz mono samples.
-    var samples: [Float] {
-        get { sampleLock.withLock { _samples } }
-        set { sampleLock.withLock { _samples = newValue } }
-    }
-
     /// Appends resampled audio directly from the microphone tap thread,
     /// avoiding main-thread hops and reallocations on every CoreAudio buffer.
     func appendSamples(_ chunk: [Float]) {

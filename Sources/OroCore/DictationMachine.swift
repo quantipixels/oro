@@ -85,8 +85,8 @@ public struct DictationMachine: Sendable {
         case drop(TakeID)
         case openMicrophone(TakeID)
         case closeMicrophone
-        case openSpeechSettings
-        case openGeneralSettings
+        case openModelSettings
+        case openPermissionsSettings
         case stopWaitingForClick
         case readTarget(TakeID)
         /// Start the pause before the second read, then send `targetRetryDue`.
@@ -253,7 +253,7 @@ public struct DictationMachine: Sendable {
         case let .pressed(toggle, micAllowed):
             // Stopping comes first: the model may have started reloading while you spoke.
             if toggle && isListening { return stop() }
-            guard model != .missing else { return abandon() + [.openSpeechSettings] }
+            guard model != .missing else { return abandon() + [.openModelSettings] }
             guard model == .failed, !isListening else { return start(micAllowed: micAllowed) }
             model = .loading
             return start(micAllowed: micAllowed) + [.retryLoad]
@@ -460,7 +460,7 @@ public struct DictationMachine: Sendable {
         guard !isListening else { return [] }
         let before: [Effect] = [.stopWaitingForClick] + endTail()
         guard micAllowed else {
-            return before + abandon() + [.flash(.microphoneNotAllowed), .openGeneralSettings]
+            return before + abandon() + [.flash(.microphoneNotAllowed), .openPermissionsSettings]
         }
         // The microphone is already open, with the audio since key-down, after a hold delay or a toggle tap.
         let kept = captured

@@ -8,8 +8,6 @@ enum Brand {
 
     /// Oro's colour. It means "listening" and nothing else.
     static let accent = NSColor(srgbRed: 0.94, green: 0.42, blue: 0.61, alpha: 1)       // rose #F06C9B
-    /// The darker rose that outlines the listening dot on a light window.
-    static let windowAccentLight = NSColor(srgbRed: 176 / 255, green: 18 / 255, blue: 74 / 255, alpha: 1)   // #B0124A
 
     // The app icon: a gradient down the tile, a rim of light and five bars.
     static let iconTop = NSColor(srgbRed: 0xF5 / 255, green: 0x8B / 255, blue: 0xB1 / 255, alpha: 1)      // #F58BB1
@@ -34,7 +32,7 @@ enum Brand {
     /// The bars as a template image, or rose while listening.
     static func barsImage(listening: Bool) -> NSImage {
         let image = NSImage(size: NSSize(width: 19, height: 16), flipped: true) { _ in
-            (listening ? Status.listening.nsColor : .black).setFill()
+            (listening ? Brand.accent : .black).setFill()
             for bar in menuBars {
                 NSBezierPath(roundedRect: NSRect(x: bar.x, y: bar.y, width: 2, height: bar.height), xRadius: 1, yRadius: 1).fill()
             }

@@ -7,6 +7,17 @@ import OroCore
 /// Dictation, `--transcribe` and `--bench` all go through `write`, so they never drift apart.
 /// The models run off the actor, so it stays free while one works: each `await`
 /// lets other calls in, and whatever a call needs after one is taken before it.
+/// Errors thrown by `Speech` when used before a model is loaded.
+public enum SpeechError: LocalizedError, Equatable, Sendable {
+    case modelNotLoaded
+
+    public var errorDescription: String? {
+        switch self {
+        case .modelNotLoaded: "No speech model is loaded."
+        }
+    }
+}
+
 public actor Speech {
     /// The timed steps of a write.
     public enum Step: Sendable { case model, wordSpotter, wordFixes }
@@ -15,7 +26,7 @@ public actor Speech {
     /// Builds a word spotter; tests stand in for it.
     typealias Build = @Sendable (Speech, Words) async throws -> Spotter?
 
-    private var backend = Backend.parakeet(AsrManager(config: .default), usesLanguageHint: true)
+    private var backend: Backend?
     private var words = Words()
     private var wordsLoaded: Date?
     private var spotter: Spotter?
@@ -72,13 +83,14 @@ public actor Speech {
 
     /// One silent pass, which compiles and loads the model so the next real dictation isn't slow.
     public func warmUp() async throws {
+        guard let backend else { throw SpeechError.modelNotLoaded }
         try await backend.warmUp([Float](repeating: 0, count: warmUpSilence))
     }
 
     /// The final text for `recorded`, trimmed, with the word fixes applied; empty when nothing was said.
     public func write(_ recorded: [Float], languages: [SpokenLanguage] = [],
                       mark: @escaping Mark = { _, _ in }) async throws -> String {
-        let backend = self.backend
+        guard let backend else { throw SpeechError.modelNotLoaded }
         // The model tends to drop a last word that ends with the audio, so it gets silence to end on.
         var audio: [Float] = []
         audio.reserveCapacity(recorded.count + endSilence)

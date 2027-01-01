@@ -51,9 +51,6 @@ enum Config {
         /// The one file the user edits. ORO_WORDS points `--transcribe` checks at a test list.
         static let words = ProcessInfo.processInfo.environment["ORO_WORDS"].map(URL.init(fileURLWithPath:))
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/oro/words.txt")
-        /// Optional override directory for TinyASR weights (`en-es-it-pt.tzf` and `silero_vad.onnx`).
-        static let tinyAsr = ProcessInfo.processInfo.environment["ORO_TINYASR_DIR"]
-            .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
         /// A fresh folder for downloading one update.
         static func update() -> URL {
             FileManager.default.temporaryDirectory.appendingPathComponent("oro-update-\(UUID().uuidString)")
