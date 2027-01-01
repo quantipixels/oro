@@ -1,0 +1,23 @@
+only_rules:
+  - custom_rules
+
+included:
+  - Sources
+
+custom_rules:
+  no_raw_color:
+    name: "No Raw Colour or Opacity"
+    regex: 'Color\(|NSColor\(|\.opacity\([0-9.]|withAlphaComponent\([0-9.]|\.(white|black|red|green|blue|orange|pink|gray)\b'
+    excluded:
+      - "Sources/Oro/Design.swift"
+      - "Sources/Oro/Brand.swift"
+    message: "Use a value from Design.swift or Brand.swift instead of a raw colour or opacity."
+    severity: error
+
+  no_raw_cfequal:
+    name: "No Raw CFEqual"
+    regex: 'CFEqual\('
+    excluded:
+      - "Sources/Oro/Focus.swift"
+    message: "Compare text boxes with Focus.same(as:), not CFEqual."
+    severity: error

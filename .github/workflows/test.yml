@@ -1,4 +1,4 @@
-# Runs source guards and swift test on ready same-repo pull requests.
+# Runs SwiftLint guards and swift test on ready same-repo pull requests.
 name: Test
 
 "on":
@@ -31,7 +31,7 @@ jobs:
         run: |
           xcodebuild -version
           swift --version
-      - name: Run static guards
-        run: ./scripts/check.sh
+      - name: Lint
+        run: swiftlint lint --strict
       - name: Run swift test
         run: swift test

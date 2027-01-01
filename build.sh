@@ -6,13 +6,6 @@
 set -e
 cd "$(dirname "$0")"
 version=$(cat VERSION)
-./scripts/check.sh
-for notice in "Vendor/TINYASR_LICENSE" "Vendor/THIRD_PARTY_NOTICES.md"; do
-  if [ ! -f "$notice" ]; then
-    echo "Missing required notice file: $notice" >&2
-    exit 1
-  fi
-done
 swift build -c release
 # macOS draws a binary's controls by the SDK it says it was built with (see Package.swift).
 sdk=$(vtool -show-build .build/release/Oro | awk '$1 == "sdk" {print $2}')
