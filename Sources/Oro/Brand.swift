@@ -27,17 +27,19 @@ enum Brand {
     static let startSound = "Tink"
     static let stopSound = "Pop"
 
-    /// Pre-cached menu-bar images for listening (steps 0...menuWaveMaxStep) and ready (step 8 template).
+    /// Pre-cached menu-bar images for listening and ready states (steps 0...menuWaveMaxStep).
     static let listeningBarImages: [NSImage] = (0...Config.Recording.menuWaveMaxStep).map { step in
         makeMenuBarImage(listening: true, step: step)
     }
-    static let readyBarImage: NSImage = makeMenuBarImage(listening: false, step: Config.Recording.menuWaveMaxStep)
+    static let readyBarImages: [NSImage] = (0...Config.Recording.menuWaveMaxStep).map { step in
+        makeMenuBarImage(listening: false, step: step)
+    }
+    static let readyBarImage: NSImage = readyBarImages[Config.Recording.menuWaveMaxStep]
 
-    /// The wave-and-cursor mark as a template image at rest, or rose at `step` (0...8) while listening.
+    /// The wave-and-cursor mark as a template image when ready, or rose while listening, at `step` (0...8).
     static func barsImage(listening: Bool, step: Int = Config.Recording.menuWaveMaxStep) -> NSImage {
-        guard listening else { return readyBarImage }
         let clamped = min(Config.Recording.menuWaveMaxStep, max(0, step))
-        return listeningBarImages[clamped]
+        return listening ? listeningBarImages[clamped] : readyBarImages[clamped]
     }
 
     private static func makeMenuBarImage(listening: Bool, step: Int) -> NSImage {
@@ -206,6 +208,14 @@ struct MenuBarWave {
             step -= 1
         }
         return step
+    }
+
+    /// Targets full rest height without jumping `step`, so the wave rises back smoothly.
+    mutating func returnToRest(reduceMotion: Bool = false) {
+        target = maxStep
+        if reduceMotion {
+            step = maxStep
+        }
     }
 
     mutating func reset() {

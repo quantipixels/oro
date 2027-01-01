@@ -60,21 +60,79 @@ final class MenuBarIconTests: XCTestCase {
         XCTAssertEqual(Config.Recording.menuMeterInterval, 0.04)
         XCTAssertEqual(Config.Recording.menuWaveMaxStep, 8)
         XCTAssertEqual(Brand.listeningBarImages.count, 9)
+        XCTAssertEqual(Brand.readyBarImages.count, 9)
+        XCTAssertTrue(Brand.readyBarImage === Brand.readyBarImages[8])
         XCTAssertTrue(Brand.readyBarImage.isTemplate)
         XCTAssertEqual(Brand.readyBarImage.size, NSSize(width: 19, height: 16))
         XCTAssertTrue(Brand.barsImage(listening: false) === Brand.readyBarImage)
-        XCTAssertTrue(Brand.barsImage(listening: false, step: 2) === Brand.readyBarImage)
         for step in 0...8 {
-            let image = Brand.listeningBarImages[step]
-            XCTAssertFalse(image.isTemplate)
-            XCTAssertEqual(image.size, NSSize(width: 19, height: 16))
-            XCTAssertEqual(image.accessibilityDescription, Brand.name)
-            XCTAssertTrue(Brand.barsImage(listening: true, step: step) === image)
-            XCTAssertTrue(menuBarImage(symbol: Brand.barsSymbol, listening: true, step: step) === image)
+            let listening = Brand.listeningBarImages[step]
+            XCTAssertFalse(listening.isTemplate)
+            XCTAssertEqual(listening.size, NSSize(width: 19, height: 16))
+            XCTAssertEqual(listening.accessibilityDescription, Brand.name)
+            XCTAssertTrue(Brand.barsImage(listening: true, step: step) === listening)
+            XCTAssertTrue(menuBarImage(symbol: Brand.barsSymbol, listening: true, step: step) === listening)
+
+            let ready = Brand.readyBarImages[step]
+            XCTAssertTrue(ready.isTemplate)
+            XCTAssertEqual(ready.size, NSSize(width: 19, height: 16))
+            XCTAssertEqual(ready.accessibilityDescription, Brand.name)
+            XCTAssertTrue(Brand.barsImage(listening: false, step: step) === ready)
+            XCTAssertTrue(menuBarImage(symbol: Brand.barsSymbol, listening: false, step: step) === ready)
         }
         XCTAssertTrue(Brand.barsImage(listening: true, step: -5) === Brand.listeningBarImages[0])
         XCTAssertTrue(Brand.barsImage(listening: true, step: 99) === Brand.listeningBarImages[8])
+        XCTAssertTrue(Brand.barsImage(listening: false, step: -5) === Brand.readyBarImages[0])
+        XCTAssertTrue(Brand.barsImage(listening: false, step: 99) === Brand.readyBarImages[8])
         XCTAssertNotEqual(pixelBytes(Brand.listeningBarImages[0]), pixelBytes(Brand.listeningBarImages[8]))
+        XCTAssertNotEqual(pixelBytes(Brand.readyBarImages[0]), pixelBytes(Brand.readyBarImages[8]))
+    }
+
+    func testMenuBarWaveReturnsToRestOneStepAtATime() {
+        var wave = MenuBarWave()
+        wave.setLevel(0)
+        for _ in 0..<6 { _ = wave.tick(reduceMotion: false) }
+        XCTAssertEqual(wave.step, 2)
+
+        // Ending listening switches target to 8 without jumping the current step.
+        wave.returnToRest(reduceMotion: false)
+        XCTAssertEqual(wave.step, 2)
+        XCTAssertEqual(wave.target, 8)
+        for expected in 3...8 {
+            XCTAssertEqual(wave.tick(reduceMotion: false), expected)
+        }
+        XCTAssertEqual(wave.tick(reduceMotion: false), 8)
+
+        // Reduce Motion jumps straight to rest.
+        wave.setLevel(0)
+        _ = wave.tick(reduceMotion: false)
+        wave.returnToRest(reduceMotion: true)
+        XCTAssertEqual(wave.step, 8)
+        XCTAssertEqual(wave.target, 8)
+    }
+
+    func testMenuBarWaveResumesListeningMidRise() {
+        var wave = MenuBarWave()
+        wave.setLevel(0)
+        for _ in 0..<6 { _ = wave.tick(reduceMotion: false) }
+        XCTAssertEqual(wave.step, 2)
+
+        // Returning to rest climbs 2 -> 3 -> 4.
+        wave.returnToRest(reduceMotion: false)
+        XCTAssertEqual(wave.tick(reduceMotion: false), 3)
+        XCTAssertEqual(wave.tick(reduceMotion: false), 4)
+
+        // Listening resumes mid-rise: keeps step 4 instead of resetting to 0 or 8.
+        wave.returnToRest(reduceMotion: false)
+        XCTAssertEqual(wave.step, 4)
+        XCTAssertEqual(wave.target, 8)
+        XCTAssertEqual(wave.tick(reduceMotion: false), 5)
+
+        // Incoming quiet level steers back down from the current step.
+        wave.setLevel(0.25) // target 2
+        XCTAssertEqual(wave.tick(reduceMotion: false), 4)
+        XCTAssertEqual(wave.tick(reduceMotion: false), 3)
+        XCTAssertEqual(wave.tick(reduceMotion: false), 2)
     }
 
     func testMenuBarWaveQuantizesAndStepsOneFrameAtATime() {

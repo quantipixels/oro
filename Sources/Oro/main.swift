@@ -460,7 +460,7 @@ final class Oro: NSObject, NSApplicationDelegate {
                 self?.send(.targetWaitElapsed(id))
             }
         case .showListening:
-            menuWave.reset()
+            menuWave.returnToRest(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             menuLevelMeter.reset()
             setIcon(Brand.barsSymbol, listening: true)
             startMenuWave()
@@ -895,7 +895,15 @@ final class Oro: NSObject, NSApplicationDelegate {
     /// while listening, when it turns rose. The rose is in the image; tinting the
     /// button itself clears the icon on the menu bar.
     func setIcon(_ symbol: String, listening: Bool = false) {
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if !listening {
+            if symbol == Brand.barsSymbol, !reduceMotion, menuWave.step < menuWave.maxStep {
+                menuWave.returnToRest(reduceMotion: false)
+                icon = (symbol, false, menuWave.step)
+                drawIcon()
+                if menuWaveTimer == nil { startMenuWave() }
+                return
+            }
             stopMenuWaveTimer()
             menuWave.reset()
         }
@@ -918,12 +926,24 @@ final class Oro: NSObject, NSApplicationDelegate {
     }
 
     private func stepMenuWave() {
-        guard machine.isListening else {
-            stopMenuWaveTimer()
-            menuWave.reset()
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if !machine.isListening {
+            guard icon.symbol == Brand.barsSymbol else {
+                stopMenuWaveTimer()
+                menuWave.reset()
+                return
+            }
+            let next = menuWave.tick(reduceMotion: reduceMotion)
+            if next != icon.step {
+                icon.step = next
+                drawIcon()
+            }
+            if next >= menuWave.maxStep {
+                stopMenuWaveTimer()
+            }
             return
         }
-        let next = menuWave.tick(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        let next = menuWave.tick(reduceMotion: reduceMotion)
         guard next != icon.step else { return }
         icon.step = next
         drawIcon()
@@ -932,7 +952,7 @@ final class Oro: NSObject, NSApplicationDelegate {
     private func drawIcon() {
         guard let button = statusItem.button else { return }
         let look = menuBarLook(symbol: icon.symbol, listening: icon.listening, problem: overlay.problem)
-        let step = look.listening ? icon.step : Config.Recording.menuWaveMaxStep
+        let step = look.symbol == Brand.barsSymbol ? icon.step : Config.Recording.menuWaveMaxStep
         button.contentTintColor = nil
         button.image = menuBarImage(symbol: look.symbol, listening: look.listening, step: step)
         button.toolTip = overlay.problem
