@@ -2,7 +2,7 @@
 
 Oro is offline dictation for the macOS menu bar. Press a hotkey, speak, and the words are pasted at your cursor.
 
-[TinyASR](https://github.com/dkaraush/tinyasr) (English, ~39 MB, built in) turns speech into text on your Mac right out of the box. For more languages or higher accuracy, [FluidAudio](https://github.com/FluidInference/FluidAudio) models are optional downloads in **Settings → Model & Engine**: Parakeet v3 (25 languages), Parakeet v2 (English) or Cohere Transcribe 2.0 Nano (14 languages). There is no account or cloud; the network is used only to download optional models and check for and download updates.
+[TinyASR](https://github.com/dkaraush/tinyasr) (English, ~39 MB) downloads on first launch and turns speech into text on your Mac. For more languages or higher accuracy, [FluidAudio](https://github.com/FluidInference/FluidAudio) models are optional downloads in **Settings → Model & Engine**: Parakeet v3 (25 languages), Parakeet v2 (English) or Cohere Transcribe 2.0 Nano (14 languages). There is no account or cloud; the network is used only to download models and check for and download updates.
 
 ## Install
 
@@ -10,7 +10,7 @@ Oro needs an Apple Silicon Mac running macOS 14 or later.
 
 1. Download `Oro-<version>.dmg` from [GitHub Releases](https://github.com/quantipixels/oro/releases).
 2. Open it and drag Oro to Applications.
-3. Open Oro and start dictating right away with the built-in TinyASR model.
+3. Open Oro. On first launch it prompts you to download TinyASR (~39 MB), then you can start dictating.
 4. Optionally, open **Settings → Model & Engine** to download Parakeet v2/v3 or Cohere Transcribe 2.0 Nano.
 
 ## Permissions

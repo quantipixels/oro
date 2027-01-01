@@ -1,10 +1,14 @@
 import CTinyASR
+import CryptoKit
 import Foundation
 
-/// Errors thrown when TinyASR resources are missing or the C engine fails.
+/// Errors thrown when TinyASR resources are missing, downloads fail, or the C engine fails.
 public enum TinyASRError: LocalizedError, Equatable, Sendable {
     case missingResources(searched: [String], missingFiles: [String])
-    case notDownloadable
+    case environmentOverrideActive(String)
+    case downloadFailed(file: String, reason: String)
+    case invalidChecksum(file: String, expected: String, actual: String)
+    case decompressionFailed(file: String, reason: String)
     case loadFailed(String)
     case sessionFailed(String)
 
@@ -14,8 +18,14 @@ public enum TinyASRError: LocalizedError, Equatable, Sendable {
             let missing = missingFiles.joined(separator: ", ")
             let whereText = searched.isEmpty ? "no directories configured" : searched.joined(separator: ", ")
             return "TinyASR files missing (\(missing)). Searched: \(whereText)."
-        case .notDownloadable:
-            return "TinyASR is built into Oro and cannot be downloaded separately."
+        case .environmentOverrideActive(let directory):
+            return "Cannot download TinyASR while \(TinyASR.environmentKey) is set to \(directory)."
+        case .downloadFailed(let file, let reason):
+            return "Could not download \(file): \(reason)"
+        case .invalidChecksum(let file, let expected, let actual):
+            return "Checksum mismatch for \(file): expected \(expected), got \(actual)."
+        case .decompressionFailed(let file, let reason):
+            return "Could not decompress \(file): \(reason)"
         case .loadFailed(let reason):
             return "Could not load TinyASR: \(reason)"
         case .sessionFailed(let reason):
@@ -24,20 +34,56 @@ public enum TinyASRError: LocalizedError, Equatable, Sendable {
     }
 }
 
-/// Locates and validates bundled or overridden TinyASR model files.
+/// Locates, downloads, verifies, and validates TinyASR model files.
 public enum TinyASR {
     public static let modelFile = "en-es-it-pt.tzf"
     public static let vadFile = "silero_vad.onnx"
     public static let bundleSubdirectory = "tinyasr"
+    public static let cacheSubdirectory = "Oro/tinyasr"
     public static let environmentKey = "ORO_TINYASR_DIR"
+    public static let pinnedCommit = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84"
+    public static let baseURL = URL(string: "https://raw.githubusercontent.com/dkaraush/tinyasr/\(pinnedCommit)/models/")!
     /// Leading silence prepended before each utterance to avoid truncating immediate starts.
     public static let leadSilenceSamples = 9_600
     public static let defaultThreads: UInt32 = 4
+
+    struct Asset: Equatable, Sendable {
+        let name: String
+        let compressedName: String
+        let compressedSize: Int64
+        let compressedSHA256: String
+        let extractedSHA256: String
+        let url: URL
+    }
+
+    static let defaultAssets: [Asset] = [
+        Asset(
+            name: modelFile,
+            compressedName: "\(modelFile).gz",
+            compressedSize: 32_201_841,
+            compressedSHA256: "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
+            extractedSHA256: "93d31b5893148bc52012611ad0075fd84d1b51eee5b32bac8fca39fa1c8afdf3",
+            url: baseURL.appendingPathComponent("\(modelFile).gz")
+        ),
+        Asset(
+            name: vadFile,
+            compressedName: "\(vadFile).gz",
+            compressedSize: 1_936_861,
+            compressedSHA256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+            extractedSHA256: "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31",
+            url: baseURL.appendingPathComponent("\(vadFile).gz")
+        ),
+    ]
 
     public struct Files: Equatable, Sendable {
         public let directory: URL
         public let model: URL
         public let vad: URL
+    }
+
+    public static func defaultCacheDirectory() -> URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent(cacheSubdirectory, isDirectory: true)
     }
 
     public static func defaultBundleDirectory(bundleResources: URL? = Bundle.main.resourceURL) -> URL? {
@@ -47,17 +93,25 @@ public enum TinyASR {
     /// Resolves `en-es-it-pt.tzf` and `silero_vad.onnx`:
     /// 1. explicit `override` directory
     /// 2. `ORO_TINYASR_DIR` environment variable
-    /// 3. `Bundle.main` `Contents/Resources/tinyasr/`
+    /// 3. `cacheDirectory` (`Application Support/Oro/tinyasr/` by default)
+    /// 4. `Bundle.main` `Contents/Resources/tinyasr/`
     public static func resolve(
         override: URL? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment,
+        cacheDirectory: URL? = defaultCacheDirectory(),
         bundleResources: URL? = Bundle.main.resourceURL
     ) throws -> Files {
-        let candidates = candidateDirectories(override: override, environment: environment, bundleResources: bundleResources)
+        let candidates = candidateDirectories(
+            override: override,
+            environment: environment,
+            cacheDirectory: cacheDirectory,
+            bundleResources: bundleResources
+        )
         guard !candidates.isEmpty else {
             throw TinyASRError.missingResources(searched: [], missingFiles: [modelFile, vadFile])
         }
-        var lastMissing = [modelFile, vadFile]
+        var perDirMissing: [(path: String, missing: [String])] = []
+        var uniqueMissing: [String] = []
         for dir in candidates {
             let model = dir.appendingPathComponent(modelFile)
             let vad = dir.appendingPathComponent(vadFile)
@@ -65,33 +119,279 @@ public enum TinyASR {
             if missing.isEmpty {
                 return Files(directory: dir, model: model, vad: vad)
             }
-            lastMissing = missing
+            perDirMissing.append((path: dir.path, missing: missing))
+            for file in missing where !uniqueMissing.contains(file) {
+                uniqueMissing.append(file)
+            }
         }
-        throw TinyASRError.missingResources(searched: candidates.map(\.path), missingFiles: lastMissing)
+        let searched = perDirMissing.count > 1
+            ? perDirMissing.map { "\($0.path) (missing: \($0.missing.joined(separator: ", ")))" }
+            : perDirMissing.map(\.path)
+        throw TinyASRError.missingResources(searched: searched, missingFiles: uniqueMissing)
     }
 
     public static func isAvailable(
         override: URL? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment,
+        cacheDirectory: URL? = defaultCacheDirectory(),
         bundleResources: URL? = Bundle.main.resourceURL
     ) -> Bool {
-        (try? resolve(override: override, environment: environment, bundleResources: bundleResources)) != nil
+        (try? resolve(
+            override: override,
+            environment: environment,
+            cacheDirectory: cacheDirectory,
+            bundleResources: bundleResources
+        )) != nil
     }
 
     static func candidateDirectories(
         override: URL?,
         environment: [String: String],
+        cacheDirectory: URL? = defaultCacheDirectory(),
         bundleResources: URL?
     ) -> [URL] {
-        // Explicit override or env var takes precedence and does not silently fall through to a stale bundle.
+        // Explicit override or env var takes precedence and does not silently fall through.
         if let override { return [override] }
         if let envPath = environment[environmentKey], !envPath.isEmpty {
             return [URL(fileURLWithPath: envPath, isDirectory: true)]
         }
+        var candidates: [URL] = []
+        if let cacheDirectory { candidates.append(cacheDirectory) }
         if let bundled = defaultBundleDirectory(bundleResources: bundleResources) {
-            return [bundled]
+            candidates.append(bundled)
         }
-        return []
+        return candidates
+    }
+
+    /// Verifies extracted SHA-256 checksums for all TinyASR files in `directory`.
+    public static func verifyFiles(in directory: URL) -> Bool {
+        verifyFiles(in: directory, assets: defaultAssets)
+    }
+
+    static func verifyFiles(in directory: URL, assets: [Asset]) -> Bool {
+        assets.allSatisfy { fileMatchesChecksum(fileURL: directory.appendingPathComponent($0.name), expected: $0.extractedSHA256) }
+    }
+
+    /// Removes any TinyASR file in `directory` that fails its extracted SHA-256 check.
+    /// Returns `true` if at least one file was missing or corrupt (and removed).
+    public static func repairCorruptFiles(in directory: URL) -> Bool {
+        repairCorruptFiles(in: directory, assets: defaultAssets)
+    }
+
+    static func repairCorruptFiles(in directory: URL, assets: [Asset]) -> Bool {
+        let fm = FileManager.default
+        var foundProblem = false
+        for asset in assets {
+            let target = directory.appendingPathComponent(asset.name)
+            guard fm.fileExists(atPath: target.path) else {
+                foundProblem = true
+                continue
+            }
+            if !fileMatchesChecksum(fileURL: target, expected: asset.extractedSHA256) {
+                try? fm.removeItem(at: target)
+                foundProblem = true
+            }
+        }
+        return foundProblem
+    }
+
+    /// Downloads missing or corrupt TinyASR weights, verifies `.gz` and extracted SHA-256 digests,
+    /// decompresses via `/usr/bin/gzip -dc`, and atomically installs into `destination`.
+    public static func download(
+        progress: (@Sendable (Double) -> Void)? = nil
+    ) async throws {
+        guard let destination = defaultCacheDirectory() else {
+            throw TinyASRError.downloadFailed(file: modelFile, reason: "Could not locate Application Support directory.")
+        }
+        try await download(
+            to: destination,
+            session: .shared,
+            environment: ProcessInfo.processInfo.environment,
+            assets: defaultAssets,
+            progress: progress
+        )
+    }
+
+    static func download(
+        to destination: URL,
+        session: URLSession,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        assets: [Asset] = defaultAssets,
+        progress: (@Sendable (Double) -> Void)? = nil
+    ) async throws {
+        if let envPath = environment[environmentKey], !envPath.isEmpty {
+            throw TinyASRError.environmentOverrideActive(envPath)
+        }
+
+        let fm = FileManager.default
+        try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+
+        let stagingRoot = destination.deletingLastPathComponent()
+        try fm.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
+        let stagingDir = stagingRoot.appendingPathComponent("tinyasr-staging-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: stagingDir) }
+
+        let totalBytes = Double(max(1, assets.reduce(Int64(0)) { $0 + $1.compressedSize }))
+        var completedBytes: Double = 0
+
+        for asset in assets {
+            let target = destination.appendingPathComponent(asset.name)
+            let assetWeight = Double(max(1, asset.compressedSize))
+
+            if fileMatchesChecksum(fileURL: target, expected: asset.extractedSHA256) {
+                completedBytes += assetWeight
+                progress?(min(1, completedBytes / totalBytes))
+                continue
+            }
+
+            let baseBytes = completedBytes
+            let tempDownload = try await downloadFile(
+                from: asset.url,
+                fileName: asset.compressedName,
+                session: session
+            ) { fraction in
+                let clamped = min(1, max(0, fraction))
+                progress?(min(1, (baseBytes + clamped * assetWeight) / totalBytes))
+            }
+
+            let stagedGz = stagingDir.appendingPathComponent(asset.compressedName)
+            try? fm.removeItem(at: stagedGz)
+            do {
+                try fm.moveItem(at: tempDownload, to: stagedGz)
+            } catch {
+                try? fm.removeItem(at: tempDownload)
+                throw TinyASRError.downloadFailed(file: asset.compressedName, reason: error.localizedDescription)
+            }
+
+            let gzDigest = try sha256Hex(of: stagedGz)
+            let expectedGz = asset.compressedSHA256.lowercased()
+            guard gzDigest == expectedGz else {
+                throw TinyASRError.invalidChecksum(file: asset.compressedName, expected: expectedGz, actual: gzDigest)
+            }
+
+            let stagedExtracted = stagingDir.appendingPathComponent("\(asset.name).tmp")
+            try? fm.removeItem(at: stagedExtracted)
+            try await decompressGzip(from: stagedGz, to: stagedExtracted, fileName: asset.compressedName)
+            try? fm.removeItem(at: stagedGz)
+
+            let extractedDigest = try sha256Hex(of: stagedExtracted)
+            let expectedExtracted = asset.extractedSHA256.lowercased()
+            guard extractedDigest == expectedExtracted else {
+                throw TinyASRError.invalidChecksum(file: asset.name, expected: expectedExtracted, actual: extractedDigest)
+            }
+
+            try installFile(from: stagedExtracted, to: target)
+
+            completedBytes += assetWeight
+            progress?(min(1, completedBytes / totalBytes))
+        }
+
+        progress?(1)
+    }
+
+    private static func downloadFile(
+        from url: URL,
+        fileName: String,
+        session: URLSession,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> URL {
+        let state = DownloadTaskBox()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
+                let task = session.downloadTask(with: url) { location, response, error in
+                    state.invalidateObservation()
+
+                    if let error {
+                        continuation.resume(throwing: TinyASRError.downloadFailed(file: fileName, reason: error.localizedDescription))
+                        return
+                    }
+                    if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                        continuation.resume(throwing: TinyASRError.downloadFailed(file: fileName, reason: "HTTP \(http.statusCode)"))
+                        return
+                    }
+                    guard let location else {
+                        continuation.resume(throwing: TinyASRError.downloadFailed(file: fileName, reason: "No file received."))
+                        return
+                    }
+                    // Move out of URLSession's ephemeral callback file before returning.
+                    let preserved = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("oro-dl-\(UUID().uuidString)-\(fileName)")
+                    do {
+                        try FileManager.default.moveItem(at: location, to: preserved)
+                        continuation.resume(returning: preserved)
+                    } catch {
+                        continuation.resume(throwing: TinyASRError.downloadFailed(file: fileName, reason: error.localizedDescription))
+                    }
+                }
+                let observation = task.progress.observe(\.fractionCompleted, options: [.new]) { progress, _ in
+                    onProgress(progress.fractionCompleted)
+                }
+                state.set(task: task, observation: observation)
+                task.resume()
+            }
+        } onCancel: {
+            state.cancel()
+        }
+    }
+
+    private static func decompressGzip(from source: URL, to destination: URL, fileName: String) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let fm = FileManager.default
+                fm.createFile(atPath: destination.path, contents: nil)
+                guard let outputHandle = try? FileHandle(forWritingTo: destination) else {
+                    continuation.resume(throwing: TinyASRError.decompressionFailed(file: fileName, reason: "Could not open output file."))
+                    return
+                }
+                let stderrPipe = Pipe()
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/gzip")
+                process.arguments = ["-dc", source.path]
+                process.standardOutput = outputHandle
+                process.standardError = stderrPipe
+                do {
+                    try process.run()
+                    process.waitUntilExit()
+                    try? outputHandle.close()
+                    let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+                    guard process.terminationStatus == 0 else {
+                        let stderrText = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                        let reason = stderrText.isEmpty ? "gzip exited with status \(process.terminationStatus)" : stderrText
+                        continuation.resume(throwing: TinyASRError.decompressionFailed(file: fileName, reason: reason))
+                        return
+                    }
+                    continuation.resume()
+                } catch {
+                    try? outputHandle.close()
+                    continuation.resume(throwing: TinyASRError.decompressionFailed(file: fileName, reason: error.localizedDescription))
+                }
+            }
+        }
+    }
+
+    private static func installFile(from source: URL, to target: URL) throws {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: target.path) {
+            _ = try fm.replaceItemAt(target, withItemAt: source)
+        } else {
+            try fm.moveItem(at: source, to: target)
+        }
+    }
+
+    static func sha256Hex(of url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let chunk = try handle.read(upToCount: 1_048_576), !chunk.isEmpty {
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func fileMatchesChecksum(fileURL: URL, expected: String) -> Bool {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return false }
+        return (try? sha256Hex(of: fileURL)) == expected.lowercased()
     }
 
     private static func missingFiles(model: URL, vad: URL) -> [String] {
@@ -100,6 +400,44 @@ public enum TinyASR {
         if !fm.fileExists(atPath: model.path) { missing.append(modelFile) }
         if !fm.fileExists(atPath: vad.path) { missing.append(vadFile) }
         return missing
+    }
+}
+
+private final class DownloadTaskBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: URLSessionDownloadTask?
+    private var observation: NSKeyValueObservation?
+    private var cancelled = false
+
+    func set(task: URLSessionDownloadTask, observation: NSKeyValueObservation) {
+        lock.lock()
+        self.task = task
+        self.observation = observation
+        let shouldCancel = cancelled
+        lock.unlock()
+        if shouldCancel {
+            invalidateObservation()
+            task.cancel()
+        }
+    }
+
+    func invalidateObservation() {
+        lock.lock()
+        let current = observation
+        observation = nil
+        lock.unlock()
+        current?.invalidate()
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        let currentTask = task
+        let currentObservation = observation
+        observation = nil
+        lock.unlock()
+        currentObservation?.invalidate()
+        currentTask?.cancel()
     }
 }
 

@@ -319,11 +319,7 @@ struct ModelPage: View {
             ProgressView(value: progress).frame(width: Design.Size.progress)
                 .accessibilityLabel("Downloading \(model.name)")
         } else if !downloaded(model) {
-            if model.isTinyAsr {
-                SettingsNote("Reinstall Oro")
-            } else {
-                Button("Download") { actions.download(model) }.accessibilityLabel("Download \(model.name)")
-            }
+            Button("Download") { actions.download(model) }.accessibilityLabel("Download \(model.name)")
         } else if settings.model != model {
             Button("Use") { settings.model = model }.accessibilityLabel("Use \(model.name)")
         }
