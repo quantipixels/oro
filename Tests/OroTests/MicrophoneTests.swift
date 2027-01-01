@@ -298,6 +298,7 @@ final class MicrophoneTests: XCTestCase {
         let done = expectation(description: "closed")
         rig.microphone.close { done.fulfill() }
         wait(for: [done], timeout: 2)
+        rig.settle()
     }
 
     private func pause(_ seconds: TimeInterval) {

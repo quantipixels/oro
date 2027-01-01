@@ -10,7 +10,7 @@ let stamp: [LinkerSetting] = {
     xcrun.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
     xcrun.arguments = ["--sdk", "macosx", "--show-sdk-path"]
     xcrun.standardOutput = out
-    try! xcrun.run()
+    guard (try? xcrun.run()) != nil else { return [] }
     let path = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         .trimmingCharacters(in: .whitespacesAndNewlines)
     xcrun.waitUntilExit()

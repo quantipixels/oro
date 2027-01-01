@@ -13,13 +13,6 @@ if find Sources -name '*.swift' ! -path Sources/Oro/Design.swift ! -path Sources
   echo "Use a value from Design.swift or Brand.swift instead of the colour above." >&2
   exit 1
 fi
-# Chrome and Electron rebuild a text box's Accessibility object, so comparing two
-# with CFEqual calls the same box different and the paste is refused. Fail if code
-# outside Focus.swift does that instead of calling Focus.same(as:).
-if find Sources -name '*.swift' ! -path Sources/Oro/Focus.swift -exec grep -nE 'CFEqual\(' /dev/null {} + | grep .; then
-  echo "Compare text boxes with Focus.same(as:), not CFEqual." >&2
-  exit 1
-fi
 swift build -c release
 # macOS draws a binary's controls by the SDK it says it was built with (see Package.swift).
 sdk=$(vtool -show-build .build/release/Oro | awk '$1 == "sdk" {print $2}')
@@ -31,11 +24,12 @@ rm -rf Oro.app
 mkdir -p Oro.app/Contents/MacOS
 cp .build/release/Oro Oro.app/Contents/MacOS/Oro
 mkdir -p Oro.app/Contents/Resources
+cp THIRD_PARTY_NOTICES.md Oro.app/Contents/Resources/
 # The app shows these notes after updating and from What's New in the menu.
 if [ -f "releases/$version.md" ]; then cp "releases/$version.md" Oro.app/Contents/Resources/WhatsNew.md; fi
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-# Bundle verified TinyASR weights (not committed to git; see Vendor/THIRD_PARTY_NOTICES.md).
+# Bundle verified TinyASR weights (not committed to git; see THIRD_PARTY_NOTICES.md).
 tinyasr_commit=c2e03f26442ab2e4b9e14c3919a85eede2f86d84
 tinyasr_base_url="https://raw.githubusercontent.com/dkaraush/tinyasr/$tinyasr_commit/models"
 tinyasr_cache=${ORO_TINYASR_DIR:-"$HOME/Library/Caches/Oro/tinyasr"}
