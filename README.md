@@ -84,7 +84,6 @@ It signs with `ORO_SIGN_IDENTITY` if set, else your Apple Development certificat
 
 - No cloud or account: speech is turned into text on your Mac.
 - macOS only.
-- No build on every change. Oro is built when it's released.
 - Not an editor, notes app or meeting recorder: Oro writes into whatever app you're using.
 - No plugins or scripting.
 

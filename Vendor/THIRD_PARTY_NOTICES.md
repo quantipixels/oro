@@ -17,3 +17,15 @@
   - SHA-256: `f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31`
   - Source archive: `models/silero_vad.onnx.gz` (SHA-256: `4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13`)
   - License: MIT (https://github.com/snakers4/silero-vad).
+
+## FluidAudio
+
+- Source: https://github.com/FluidInference/FluidAudio
+- Pinned revision: `7e73ea3099706a21cf06e478c4440d1e9cdd0830`
+- License: Apache License 2.0 (see [`TINYASR_LICENSE`](TINYASR_LICENSE) for the Apache 2.0 text)
+
+### FastClusterWrapper (`fastcluster`)
+
+- Linked via FluidAudio (`FastClusterWrapper` target)
+- Source: https://github.com/FluidInference/FluidAudio (`Sources/FastClusterWrapper`), wrapping `fastcluster` by Daniel Müllner
+- License: BSD-2-Clause (`fastcluster`) / Apache License 2.0 (`FluidAudio`)

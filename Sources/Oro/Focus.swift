@@ -2,7 +2,7 @@ import AppKit
 
 /// The text box that has keyboard focus, read through Accessibility.
 struct Focus {
-    let element: AXUIElement
+    private let element: AXUIElement
     let app: pid_t
     /// An enabled text field, text area, combo box, or anything whose cursor can be moved. Anything else gets the text on the clipboard.
     let editable: Bool
@@ -15,6 +15,18 @@ struct Focus {
     let window: AXUIElement?
     /// The window's title, which names the tab or document in Chrome, VS Code and most editors.
     let title: String?
+
+    init(element: AXUIElement, app: pid_t, editable: Bool, secure: Bool, native: Bool,
+         place: String?, window: AXUIElement?, title: String?) {
+        self.element = element
+        self.app = app
+        self.editable = editable
+        self.secure = secure
+        self.native = native
+        self.place = place
+        self.window = window
+        self.title = title
+    }
 
     private static let textRoles: Set<String> = [kAXTextFieldRole as String, kAXTextAreaRole as String, kAXComboBoxRole as String]
     private static let singleLineRoles: Set<String> = [kAXTextFieldRole as String, kAXComboBoxRole as String]

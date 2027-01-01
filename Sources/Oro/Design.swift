@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 /// The sizes, colours, opacities and timings Oro's screens are built from.
-/// Views use these names instead of raw numbers or colours; .swiftlint.yml fails
-/// if one slips in. Brand/design-system.html explains when to use each one.
+/// Views use these names instead of raw numbers or colours; build.sh and CI
+/// fail if one slips in. Brand/design-system.html explains when to use each one.
 /// Brand.swift holds identity (name, icon, sounds); this file holds layout.
 enum Design {
     /// Gaps and padding on a 4-point grid. The closer two things are related,

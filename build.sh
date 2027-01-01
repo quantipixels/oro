@@ -6,6 +6,13 @@
 set -e
 cd "$(dirname "$0")"
 version=$(cat VERSION)
+# Colours and opacities live in Design.swift and Brand.swift (see
+# Brand/design-system.html). Fail if a view sets one directly.
+if find Sources -name '*.swift' ! -path Sources/Oro/Design.swift ! -path Sources/Oro/Brand.swift \
+    -exec grep -nE 'Color\(|NSColor\(|\.opacity\([0-9.]|withAlphaComponent\([0-9.]|\.(white|black|red|green|blue|orange|pink|gray)\b' /dev/null {} + | grep .; then
+  echo "Use a value from Design.swift or Brand.swift instead of the colour above." >&2
+  exit 1
+fi
 swift build -c release
 # macOS draws a binary's controls by the SDK it says it was built with (see Package.swift).
 sdk=$(vtool -show-build .build/release/Oro | awk '$1 == "sdk" {print $2}')

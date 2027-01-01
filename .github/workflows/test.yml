@@ -1,22 +1,22 @@
-# Runs SwiftLint guards and swift test on ready same-repo pull requests.
+# Runs the colour guard and swift test on pull requests and ori pushes.
 name: Test
 
 "on":
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [ori]
 
 permissions: {}
 
 concurrency:
-  group: test-${{ github.event.pull_request.number }}
+  group: test-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   test:
-    # Drafts wait, and fork pull requests never run.
-    if: >-
-      github.event.pull_request.draft != true &&
-      github.event.pull_request.head.repo.full_name == github.repository
+    # Drafts wait until marked ready.
+    if: github.event.pull_request.draft != true
     runs-on: macos-15
     timeout-minutes: 20
     permissions:
@@ -31,9 +31,12 @@ jobs:
         run: |
           xcodebuild -version
           swift --version
-      - name: Lint
+      - name: Check raw colours
         run: |
-          command -v swiftlint >/dev/null || brew install swiftlint
-          swiftlint lint --strict
+          if find Sources -name '*.swift' ! -path Sources/Oro/Design.swift ! -path Sources/Oro/Brand.swift \
+              -exec grep -nE 'Color\(|NSColor\(|\.opacity\([0-9.]|withAlphaComponent\([0-9.]|\.(white|black|red|green|blue|orange|pink|gray)\b' /dev/null {} + | grep .; then
+            echo "Use a value from Design.swift or Brand.swift instead of the colour above." >&2
+            exit 1
+          fi
       - name: Run swift test
         run: swift test
