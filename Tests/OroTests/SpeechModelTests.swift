@@ -36,13 +36,65 @@ final class SpeechModelTests: XCTestCase {
         XCTAssertEqual(SpeechModel.tinyAsr.activeLanguages(from: [.english, .french]), [])
     }
 
-    func testDefaultModelRemainsParakeetV3InSliceA() {
-        let suiteName = "oro-test-default-model"
+    private func makeDefaults(_ name: String) -> (UserDefaults, String) {
+        let suiteName = "oro-test-\(name)-\(UUID().uuidString)"
         UserDefaults.standard.removePersistentDomain(forName: suiteName)
         let defaults = UserDefaults(suiteName: suiteName)!
-        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
-        let settings = Settings(defaults: defaults, saving: false)
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+        return (defaults, suiteName)
+    }
+
+    func testFreshInstallDefaultsToTinyAsrAndPersistsWhenSaving() {
+        let (defaults, _) = makeDefaults("fresh-saving")
+        let settings = Settings(defaults: defaults, saving: true, v3Downloaded: { false }, historyExists: { false })
+        XCTAssertEqual(settings.model, .tinyAsr)
+        XCTAssertEqual(settings.hotkey, .fn)
+        XCTAssertEqual(defaults.string(forKey: Config.Key.model), SpeechModel.tinyAsr.rawValue)
+
+        // Later launch sees v3 appear on disk, but keeps the persisted fresh-install choice.
+        let relaunched = Settings(defaults: defaults, saving: true, v3Downloaded: { true }, historyExists: { true })
+        XCTAssertEqual(relaunched.model, .tinyAsr)
+    }
+
+    func testFreshInstallDoesNotPersistWhenSavingIsFalse() {
+        let (defaults, _) = makeDefaults("fresh-nosave")
+        let settings = Settings(defaults: defaults, saving: false, v3Downloaded: { false }, historyExists: { false })
+        XCTAssertEqual(settings.model, .tinyAsr)
+        XCTAssertNil(defaults.string(forKey: Config.Key.model))
+        XCTAssertNil(defaults.data(forKey: Config.Key.hotkey))
+    }
+
+    func testExistingV3OnDiskIsPreservedAndPersisted() {
+        let (defaults, _) = makeDefaults("v3-disk")
+        let settings = Settings(defaults: defaults, saving: true, v3Downloaded: { true }, historyExists: { false })
         XCTAssertEqual(settings.model, .v3)
+        XCTAssertEqual(defaults.string(forKey: Config.Key.model), SpeechModel.v3.rawValue)
+    }
+
+    func testPriorDictationHistoryPreservesV3AndRightOption() {
+        let (defaults, _) = makeDefaults("history")
+        let settings = Settings(defaults: defaults, saving: true, v3Downloaded: { false }, historyExists: { true })
+        XCTAssertEqual(settings.model, .v3)
+        XCTAssertEqual(settings.hotkey, .rightOption)
+        XCTAssertEqual(defaults.string(forKey: Config.Key.model), SpeechModel.v3.rawValue)
+    }
+
+    func testSavedModelKeyTakesPrecedenceOverV3OnDiskAndHistory() {
+        let (defaults, _) = makeDefaults("saved-model")
+        defaults.set(SpeechModel.cohere2Nano.rawValue, forKey: Config.Key.model)
+        var checkedDisk = false
+        let settings = Settings(defaults: defaults, saving: true, v3Downloaded: { checkedDisk = true; return true }, historyExists: { true })
+        XCTAssertEqual(settings.model, .cohere2Nano)
+        XCTAssertFalse(checkedDisk)
+    }
+
+    func testModeKeyAloneStillEvaluatesUsedBeforeBeforeWritingHotkey() {
+        let (defaults, _) = makeDefaults("mode-only")
+        defaults.set(Mode.toggle.rawValue, forKey: Config.Key.mode)
+        let settings = Settings(defaults: defaults, saving: true, v3Downloaded: { false }, historyExists: { false })
+        XCTAssertEqual(settings.hotkey, .rightOption)
+        XCTAssertEqual(settings.model, .tinyAsr)
+        XCTAssertEqual(defaults.string(forKey: Config.Key.model), SpeechModel.tinyAsr.rawValue)
     }
 
     func testTinyAsrDownloadThrowsNotDownloadable() async {

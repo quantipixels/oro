@@ -33,9 +33,55 @@ cp .build/release/Oro Oro.app/Contents/MacOS/Oro
 mkdir -p Oro.app/Contents/Resources
 # The app shows these notes after updating and from What's New in the menu.
 if [ -f "releases/$version.md" ]; then cp "releases/$version.md" Oro.app/Contents/Resources/WhatsNew.md; fi
-# The icon comes from Brand/AppIcon.png if present, otherwise from Brand.swift.
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
+# Bundle verified TinyASR weights (not committed to git; see Vendor/THIRD_PARTY_NOTICES.md).
+tinyasr_commit=c2e03f26442ab2e4b9e14c3919a85eede2f86d84
+tinyasr_base_url="https://raw.githubusercontent.com/dkaraush/tinyasr/$tinyasr_commit/models"
+tinyasr_cache=${ORO_TINYASR_DIR:-"$HOME/Library/Caches/Oro/tinyasr"}
+mkdir -p "$tinyasr_cache" Oro.app/Contents/Resources/tinyasr
+fetch_tinyasr() {
+  name=$1
+  gz_sha=$2
+  file_sha=$3
+  dest="$tinyasr_cache/$name"
+  if [ -f "$dest" ]; then
+    got_file=$(shasum -a 256 "$dest" | awk '{print $1}')
+    if [ "$got_file" != "$file_sha" ]; then
+      if [ -n "${ORO_TINYASR_DIR:-}" ]; then
+        echo "SHA-256 mismatch for $dest: expected $file_sha, got $got_file" >&2
+        exit 1
+      fi
+      rm -f "$dest"
+    fi
+  fi
+  if [ ! -f "$dest" ]; then
+    gz="$scratch/$name.gz"
+    echo "Downloading $name..."
+    curl -fsSL "$tinyasr_base_url/$name.gz" -o "$gz"
+    got_gz=$(shasum -a 256 "$gz" | awk '{print $1}')
+    if [ "$got_gz" != "$gz_sha" ]; then
+      echo "SHA-256 mismatch for $name.gz: expected $gz_sha, got $got_gz" >&2
+      exit 1
+    fi
+    gzip -dc "$gz" > "$dest.tmp"
+    got_file=$(shasum -a 256 "$dest.tmp" | awk '{print $1}')
+    if [ "$got_file" != "$file_sha" ]; then
+      rm -f "$dest.tmp"
+      echo "SHA-256 mismatch for $name: expected $file_sha, got $got_file" >&2
+      exit 1
+    fi
+    mv "$dest.tmp" "$dest"
+  fi
+  cp "$dest" "Oro.app/Contents/Resources/tinyasr/$name"
+}
+fetch_tinyasr en-es-it-pt.tzf \
+  7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20 \
+  93d31b5893148bc52012611ad0075fd84d1b51eee5b32bac8fca39fa1c8afdf3
+fetch_tinyasr silero_vad.onnx \
+  4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13 \
+  f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31
+# The icon comes from Brand/AppIcon.png if present, otherwise from Brand.swift.
 icon=$scratch/AppIcon.png
 if [ -f Brand/AppIcon.png ]; then cp Brand/AppIcon.png "$icon"; else .build/release/Oro --make-icon "$icon"; fi
 set=$scratch/AppIcon.iconset

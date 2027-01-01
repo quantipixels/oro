@@ -2,7 +2,7 @@
 
 Oro is offline dictation for the macOS menu bar. Press a hotkey, speak, and the words are pasted at your cursor.
 
-[FluidAudio](https://github.com/FluidInference/FluidAudio) turns speech into text on your Mac with the model you choose: Parakeet v3 (25 languages), Parakeet v2 (English) or Cohere Transcribe 2.0 Nano (14 languages). There is no account or cloud; the network is used only to download models and check for and download updates.
+[TinyASR](https://github.com/dkaraush/tinyasr) (English, ~39 MB, built in) turns speech into text on your Mac right out of the box. For more languages or higher accuracy, [FluidAudio](https://github.com/FluidInference/FluidAudio) models are optional downloads in **Settings → Model & Engine**: Parakeet v3 (25 languages), Parakeet v2 (English) or Cohere Transcribe 2.0 Nano (14 languages). There is no account or cloud; the network is used only to download optional models and check for and download updates.
 
 ## Install
 
@@ -10,8 +10,8 @@ Oro needs macOS 14 or later.
 
 1. Download `Oro-<version>.dmg` from [GitHub Releases](https://github.com/quantipixels/oro/releases).
 2. Open it and drag Oro to Applications.
-3. Open Oro.
-4. In Settings → Model & Engine, download a speech model (about 450 MB).
+3. Open Oro and start dictating right away with the built-in TinyASR model.
+4. Optionally, open **Settings → Model & Engine** to download Parakeet v2/v3 or Cohere Transcribe 2.0 Nano.
 
 ## Permissions
 
@@ -52,7 +52,7 @@ Kubernetes
 um ->
 ```
 
-Fixes match whole words and ignore case. To have Oro also listen for your words as you speak, turn on **Listen for my words** in Settings → Model & Engine (Parakeet models only; downloads a 100 MB helper model).
+Fixes match whole words and ignore case. TinyASR also uses your word list for context biasing with no extra download. On Parakeet models, turn on **Listen for my words** in **Settings → Model & Engine** for acoustic word spotting (downloads a 100 MB helper model).
 
 ## Troubleshooting
 

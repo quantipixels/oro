@@ -230,7 +230,9 @@ final class Oro: NSObject, NSApplicationDelegate {
         }
         guard model.isDownloaded else {
             modelIs(.missing)
-            settings.status = "Download \(model.title) to start."
+            settings.status = model.isTinyAsr
+                ? "\(model.name) files are missing. Reinstall Oro or choose another model."
+                : "Download \(model.title) to start."
             settings.state = .attention
             // A download can end while you dictate into another model, and the window would take focus.
             whenIdle { [weak self] in

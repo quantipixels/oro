@@ -92,11 +92,30 @@ final class TinyASRTests: XCTestCase {
         }
     }
 
-    func testPrepareAudioPrependsLeadSilenceAndSanitizesNonFiniteSamples() {
-        let input: [Float] = [0.25, .nan, -0.5, .infinity, -.infinity]
+    func testPrepareAudioPrependsLeadSilenceSanitizesNonFiniteAndClampsSamples() {
+        let input: [Float] = [0.25, .nan, -0.5, .infinity, -.infinity, 1.5, -2.0, 1.0, -1.0]
         let prepared = TinyASREngine.prepareAudio(input, leadSilenceSamples: 4)
-        XCTAssertEqual(prepared, [0, 0, 0, 0, 0.25, 0, -0.5, 0, 0])
+        XCTAssertEqual(prepared, [0, 0, 0, 0, 0.25, 0, -0.5, 0, 0, 1.0, -1.0, 1.0, -1.0])
         XCTAssertEqual(TinyASREngine.prepareAudio([0.1], leadSilenceSamples: TinyASR.leadSilenceSamples).count, 9_601)
+        XCTAssertEqual(TinyASREngine.prepareAudio([0.5], leadSilenceSamples: -3), [0.5])
+    }
+
+    func testContextFromTermsAndScoreSanitization() {
+        XCTAssertNil(TinyASRContext.from(terms: []))
+        XCTAssertNil(TinyASRContext.from(terms: ["", "   \n "]))
+        XCTAssertEqual(
+            TinyASRContext.from(terms: [" Kubernetes ", "", "PostgreSQL"]),
+            TinyASRContext(description: "Kubernetes, PostgreSQL")
+        )
+        XCTAssertTrue(TinyASRContext().isEmpty)
+        XCTAssertFalse(TinyASRContext(description: "Kubernetes").isEmpty)
+
+        XCTAssertEqual(TinyASREngine.sanitizedContextScore(.nan), 0)
+        XCTAssertEqual(TinyASREngine.sanitizedContextScore(.infinity), 0)
+        XCTAssertEqual(TinyASREngine.sanitizedContextScore(-.infinity), 0)
+        XCTAssertEqual(TinyASREngine.sanitizedContextScore(-1.5), 0)
+        XCTAssertEqual(TinyASREngine.sanitizedContextScore(0), 0)
+        XCTAssertEqual(TinyASREngine.sanitizedContextScore(2.25), 2.25)
     }
 
     func testJoinWordsHandlesSpacingAndJoinFlagAcrossChunks() throws {
@@ -148,5 +167,37 @@ final class TinyASRTests: XCTestCase {
         XCTAssertFalse(text.isEmpty)
         XCTAssertTrue(text.lowercased().contains("tomorrow"), "unexpected transcript: \(text)")
         XCTAssertTrue(text.lowercased().contains("standup"), "expected words.txt fix in: \(text)")
+    }
+
+    func testTinyASREngineLoadsAsyncAndAppliesContextBiasingSafely() async throws {
+        let files: TinyASR.Files
+        do {
+            files = try TinyASR.resolve()
+        } catch {
+            throw XCTSkip("TinyASR models unavailable (set \(TinyASR.environmentKey)): \(error.localizedDescription)")
+        }
+
+        let engine = try await TinyASREngine.load(
+            modelURL: files.model,
+            vadURL: files.vad,
+            queueLabel: "test.tinyAsr.context"
+        )
+
+        let aiff = try makeTempDir("audio-ctx").appendingPathComponent("context.aiff")
+        let say = Process()
+        say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        say.arguments = ["-o", aiff.path, "Please deploy the Kubernetes cluster with PostgreSQL."]
+        try say.run()
+        say.waitUntilExit()
+        try XCTSkipUnless(say.terminationStatus == 0, "macOS say failed")
+
+        let samples = try Speech.samples(inFile: aiff.path)
+        let biased = try await engine.transcribe(
+            samples,
+            context: TinyASRContext(description: "Kubernetes, PostgreSQL", score: .nan)
+        )
+        XCTAssertFalse(biased.isEmpty)
+        XCTAssertTrue(biased.lowercased().contains("kubernetes"), "expected biased term in: \(biased)")
+        XCTAssertTrue(biased.lowercased().contains("postgresql"), "expected biased term in: \(biased)")
     }
 }
