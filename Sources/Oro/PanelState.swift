@@ -37,8 +37,13 @@ struct PanelState {
     static func header(micAllowed: Bool, accessibility: AccessibilityState, ready: Bool, status: String,
                        mode: Mode, key: String) -> Header {
         if accessibility != .working {
-            return .blocked(title: "\(Brand.name) can’t paste yet", detail: accessibility == .notAllowed
-                ? "Accessibility is turned off" : "Hotkey isn’t running")
+            let detail = switch accessibility {
+            case .notAllowed: "Accessibility is turned off"
+            case .allowedButHotkeyOff: "Hotkey isn’t running"
+            case .trustedButCantPost: "Can’t post paste shortcuts"
+            case .working: ""
+            }
+            return .blocked(title: "\(Brand.name) can’t paste yet", detail: detail)
         }
         if !micAllowed { return .blocked(title: "\(Brand.name) can’t hear you yet", detail: "Microphone is turned off") }
         guard ready else { return .status(status) }

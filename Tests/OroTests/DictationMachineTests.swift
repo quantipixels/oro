@@ -356,13 +356,14 @@ final class DictationMachineTests: XCTestCase {
         XCTAssertEqual(send(.targetRead(1, editable: false)).first, .paste(1, "hi"))
     }
 
-    func testATakeReleasedBeforeTheSecondReadDoesNotWaitForIt() {
+    func testATakeReleasedBeforeTheSecondReadKeepsRetryAliveWhileTranscribing() {
         _ = send(press)
         _ = send(.targetRead(1, editable: false))
         _ = send(release)
-        XCTAssertEqual(send(.targetRetryDue(1)), [])
+        XCTAssertEqual(send(.targetRetryDue(1)), [.readTarget(1)])
         close(1)
-        XCTAssertEqual(send(.transcribed(1, .text("hi"))).first, .paste(1, "hi"))
+        XCTAssertEqual(send(.transcribed(1, .text("hi"))), [.awaitTarget(1)])
+        XCTAssertEqual(send(.targetRead(1, editable: true)).first, .paste(1, "hi"))
     }
 
     // MARK: Older takes and the pill

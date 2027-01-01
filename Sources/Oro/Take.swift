@@ -12,6 +12,8 @@ final class Take {
 
     /// The box focused when the take started; where its text goes.
     var target: Focus?
+    /// Frontmost app PID pinned at keyDown; later Focus reads from any other PID are rejected.
+    var targetPid: pid_t?
     /// When the hotkey was let go, for timing how long the text took.
     var released: Date?
     /// The same moment on the host clock, which the audio's capture times use.

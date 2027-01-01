@@ -77,7 +77,7 @@ final class HotkeyListener {
     var isEnabled: (CFMachPort) -> Bool = { CFMachPortIsValid($0) && CGEvent.tapIsEnabled(tap: $0) }
     var switchOn: (CFMachPort) -> Void = { CGEvent.tapEnable(tap: $0, enable: true) }
     var report: (String) -> Void = log
-    private static let replayed: Int64 = 0x0D0  // marks keys Oro sends back, so the tap lets them through
+    static let syntheticEventTag: Int64 = 0x0D0  // marks synthetic events Oro sends, so the tap lets them through
 
     init(hotkey: Hotkey) {
         machine = HotkeyMachine(hotkey: hotkey, modifierCodes: Set(modifierKeys.keys), delay: 0.3)
@@ -180,7 +180,7 @@ final class HotkeyListener {
             catchUp()
             return pass
         }
-        if event.getIntegerValueField(.eventSourceUserData) == Self.replayed { return pass }
+        if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticEventTag { return pass }
         handling = event
         defer { handling = nil }
         let kind: HotkeyMachine.KeyEvent.Kind
@@ -276,7 +276,7 @@ final class HotkeyListener {
         let events = events.compactMap { $0 }
         DispatchQueue.main.async {
             for event in events {
-                event.setIntegerValueField(.eventSourceUserData, value: Self.replayed)
+                event.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventTag)
                 event.post(tap: .cgSessionEventTap)
             }
         }

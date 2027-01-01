@@ -337,8 +337,9 @@ public struct DictationMachine: Sendable {
 
         case let .targetRead(id, editable):
             guard let read = reading[id], read != .retryDue else { return [] }
-            // The second read only runs while you're still speaking.
-            guard read == .first, !editable, listening == id else {
+            let stillActive = listening == id || writing.contains { $0.id == id && !$0.cancelled && $0.text == nil }
+            // The second read stays alive while listening or transcribing.
+            guard read == .first, !editable, stillActive else {
                 reading[id] = nil
                 return []
             }
@@ -346,7 +347,8 @@ public struct DictationMachine: Sendable {
             return [.retryTarget(id)]
 
         case let .targetRetryDue(id):
-            guard reading[id] == .retryDue, listening == id else { return [] }
+            let stillActive = listening == id || writing.contains { $0.id == id && !$0.cancelled && $0.text == nil }
+            guard reading[id] == .retryDue, stillActive else { return [] }
             reading[id] = .again
             return [.readTarget(id)]
 
@@ -484,7 +486,6 @@ public struct DictationMachine: Sendable {
         guard let id = listening else { return [] }
         listening = nil
         writing.append(Writing(id: id))
-        if reading[id] == .retryDue { reading[id] = nil }
         tail = id
         untoldKept = !modelComing
         let show: Effect = switch restingPill {

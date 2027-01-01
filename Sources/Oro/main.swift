@@ -435,7 +435,9 @@ final class Oro: NSObject, NSApplicationDelegate {
     private func perform(_ effect: DictationMachine.Effect, stages: Stages) {
         switch effect {
         case .create(let id):
-            takes[id] = Take(id: id)
+            let take = Take(id: id)
+            take.targetPid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            takes[id] = take
         case .drop(let id):
             _ = takes.removeValue(forKey: id)?.drainSamples()
         case .openMicrophone(let id):
@@ -512,7 +514,8 @@ final class Oro: NSObject, NSApplicationDelegate {
             guard let take = takes[id] else { return }
             log(String(format: "written %.2fs after release", Date().timeIntervalSince(take.released ?? .now)))
             let stages = take.stages  // not `take`, whose audio must not live as long as the paste
-            paster.deliver(text, to: take.target, stages: stages) { [weak self] outcome in
+            let pinnedPid = take.targetPid ?? take.target?.app
+            paster.deliver(text, to: take.target, targetPid: pinnedPid, stages: stages) { [weak self] outcome in
                 self?.send(.pasteEnded(outcome, text: text), stages: stages)
             }
         case .remember(let text):
@@ -546,14 +549,16 @@ final class Oro: NSObject, NSApplicationDelegate {
 
     /// The box you were in when you started is where the text goes, read off the main thread.
     private func readTarget(for take: Take) {
-        let id = take.id, stages = take.stages
+        let id = take.id, stages = take.stages, pinnedPid = take.targetPid
         stages.begin(.targetRead)
         Focus.read(now: true, Focus.current) { [weak self] found in
             stages.end(.targetRead)
             guard let self, let take = takes[id] else { return }
+            // Reject any read from a different PID than the one pinned at keyDown.
+            let accepted = found.flatMap { box in pinnedPid == nil || box.app == pinnedPid ? box : nil }
             // A second read that finds nothing keeps what the first one saw.
-            if take.target?.editable != true { take.target = found ?? take.target }
-            send(.targetRead(id, editable: found?.editable == true))
+            if take.target?.editable != true { take.target = accepted ?? take.target }
+            send(.targetRead(id, editable: accepted?.editable == true))
         }
     }
 
@@ -682,9 +687,9 @@ final class Oro: NSObject, NSApplicationDelegate {
         Focus.read(Focus.current) { [weak self] found in
             guard let self, let found else { return }
             let ours = found.app == ProcessInfo.processInfo.processIdentifier
-            guard let text = pending.clicked(editable: found.editable, secure: found.secure, ours: ours) else { return }
+            guard let text = pending.clicked(editable: found.editable, secure: found.secure != .no, ours: ours) else { return }
             stopWaitingForClick(pasting: true)
-            paster.deliver(text, to: found, stages: clickStages) { [weak self] outcome in
+            paster.deliver(text, to: found, targetPid: found.app, stages: clickStages) { [weak self] outcome in
                 self?.send(.pasteEnded(outcome, text: nil))
             }
         }
@@ -801,7 +806,7 @@ final class Oro: NSObject, NSApplicationDelegate {
         PasteAgain.run(steps, to: app) { [weak self] target in
             guard let self else { return }
             send(.lateClickPasting(requestShown: false))
-            paster.deliver(text, to: target) { [weak self] outcome in
+            paster.deliver(text, to: target, targetPid: target?.app) { [weak self] outcome in
                 self?.send(.pasteEnded(outcome, text: nil))
             }
         }
