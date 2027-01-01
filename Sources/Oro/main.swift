@@ -230,9 +230,7 @@ final class Oro: NSObject, NSApplicationDelegate {
         }
         guard model.isDownloaded else {
             modelIs(.missing)
-            settings.status = model.isTinyAsr
-                ? "\(model.name) files are missing. Reinstall Oro or choose another model."
-                : "Download \(model.title) to start."
+            settings.status = "Download \(model.title) to start."
             settings.state = .attention
             // A download can end while you dictate into another model, and the window would take focus.
             whenIdle { [weak self] in
@@ -258,6 +256,27 @@ final class Oro: NSObject, NSApplicationDelegate {
                 return
             } catch {
                 guard !Task.isCancelled, settings.model == model, !ready else { return }
+                if model.isTinyAsr, let cacheDir = TinyASR.defaultCacheDirectory() {
+                    let repaired = await Task.detached(priority: .userInitiated) { () -> Bool in
+                        guard let resolved = try? TinyASR.resolve(),
+                              resolved.directory.standardizedFileURL == cacheDir.standardizedFileURL else {
+                            return false
+                        }
+                        return TinyASR.repairCorruptFiles(in: cacheDir)
+                    }.value
+                    guard !Task.isCancelled, settings.model == model, !ready else { return }
+                    if repaired {
+                        log("tinyasr cache corrupt; cleared for repair: \(error.localizedDescription)")
+                        settings.status = "TinyASR files look corrupted. Download them again to repair."
+                        settings.state = .attention
+                        modelIs(.missing)
+                        whenIdle { [weak self] in
+                            guard let self, settings.model == model, !model.isDownloaded else { return }
+                            openSettings(page: .model)
+                        }
+                        return
+                    }
+                }
                 log("could not load \(model.title): \(error.localizedDescription)")
                 settings.status = "Could not load \(model.title): \(error.localizedDescription)"
                 settings.state = .failed

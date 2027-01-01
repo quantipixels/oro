@@ -28,6 +28,7 @@ final class TinyASRTests: XCTestCase {
         let resolved = try TinyASR.resolve(
             override: overrideDir,
             environment: [TinyASR.environmentKey: envDir.path],
+            cacheDirectory: nil,
             bundleResources: resourcesDir
         )
         XCTAssertEqual(resolved.directory, overrideDir)
@@ -44,9 +45,62 @@ final class TinyASRTests: XCTestCase {
         let resolved = try TinyASR.resolve(
             override: nil,
             environment: [TinyASR.environmentKey: envDir.path],
+            cacheDirectory: nil,
             bundleResources: resourcesDir
         )
         XCTAssertEqual(resolved.directory.standardizedFileURL.path, envDir.standardizedFileURL.path)
+    }
+
+    func testResolverPrefersCacheOverBundle() throws {
+        let cacheDir = try makeTempDir("cache")
+        let resourcesDir = try makeTempDir("resources")
+        try populateModels(in: cacheDir)
+        try populateModels(in: resourcesDir.appendingPathComponent(TinyASR.bundleSubdirectory))
+
+        let resolved = try TinyASR.resolve(
+            override: nil,
+            environment: [:],
+            cacheDirectory: cacheDir,
+            bundleResources: resourcesDir
+        )
+        XCTAssertEqual(resolved.directory.standardizedFileURL.path, cacheDir.standardizedFileURL.path)
+    }
+
+    func testResolverFallsThroughPartlyFilledCacheToCompleteBundle() throws {
+        let cacheDir = try makeTempDir("cache-partial")
+        let resourcesDir = try makeTempDir("resources")
+        let bundled = resourcesDir.appendingPathComponent(TinyASR.bundleSubdirectory)
+        try populateModels(in: cacheDir, model: true, vad: false)
+        try populateModels(in: bundled)
+
+        let resolved = try TinyASR.resolve(
+            override: nil,
+            environment: [:],
+            cacheDirectory: cacheDir,
+            bundleResources: resourcesDir
+        )
+        XCTAssertEqual(resolved.directory.standardizedFileURL.path, bundled.standardizedFileURL.path)
+    }
+
+    func testResolverReportsMissingFilesPerSearchedDirectory() throws {
+        let cacheDir = try makeTempDir("cache-partial")
+        let resourcesDir = try makeTempDir("resources-empty")
+        let bundled = resourcesDir.appendingPathComponent(TinyASR.bundleSubdirectory)
+        try populateModels(in: cacheDir, model: true, vad: false)
+        try FileManager.default.createDirectory(at: bundled, withIntermediateDirectories: true)
+
+        XCTAssertThrowsError(try TinyASR.resolve(
+            override: nil,
+            environment: [:],
+            cacheDirectory: cacheDir,
+            bundleResources: resourcesDir
+        )) { error in
+            let message = error.localizedDescription
+            XCTAssertTrue(message.contains(cacheDir.path))
+            XCTAssertTrue(message.contains(bundled.path))
+            XCTAssertTrue(message.contains("missing: \(TinyASR.vadFile)"))
+            XCTAssertTrue(message.contains("missing: \(TinyASR.modelFile), \(TinyASR.vadFile)"))
+        }
     }
 
     func testResolverFallsBackToBundleTinyAsrDirectory() throws {
@@ -54,7 +108,12 @@ final class TinyASRTests: XCTestCase {
         let bundled = resourcesDir.appendingPathComponent(TinyASR.bundleSubdirectory)
         try populateModels(in: bundled)
 
-        let resolved = try TinyASR.resolve(override: nil, environment: [:], bundleResources: resourcesDir)
+        let resolved = try TinyASR.resolve(
+            override: nil,
+            environment: [:],
+            cacheDirectory: nil,
+            bundleResources: resourcesDir
+        )
         XCTAssertEqual(resolved.directory.standardizedFileURL.path, bundled.standardizedFileURL.path)
     }
 
@@ -67,6 +126,7 @@ final class TinyASRTests: XCTestCase {
         XCTAssertThrowsError(try TinyASR.resolve(
             override: nil,
             environment: [TinyASR.environmentKey: envDir.path],
+            cacheDirectory: nil,
             bundleResources: resourcesDir
         )) { error in
             XCTAssertEqual(
@@ -79,17 +139,68 @@ final class TinyASRTests: XCTestCase {
         XCTAssertFalse(TinyASR.isAvailable(
             override: nil,
             environment: [TinyASR.environmentKey: envDir.path],
+            cacheDirectory: nil,
             bundleResources: resourcesDir
         ))
     }
 
     func testResolverReportsNoDirectoriesWhenUnconfigured() {
-        XCTAssertThrowsError(try TinyASR.resolve(override: nil, environment: [:], bundleResources: nil)) { error in
+        XCTAssertThrowsError(try TinyASR.resolve(
+            override: nil,
+            environment: [:],
+            cacheDirectory: nil,
+            bundleResources: nil
+        )) { error in
             XCTAssertEqual(
                 error as? TinyASRError,
                 .missingResources(searched: [], missingFiles: [TinyASR.modelFile, TinyASR.vadFile])
             )
         }
+    }
+
+    func testVerifyAndRepairCorruptFilesKeepsValidFileAndRemovesCorruptFile() throws {
+        let dir = try makeTempDir("verify-repair")
+        let goodData = Data("valid-model".utf8)
+        let badData = Data("corrupt-vad".utf8)
+        let goodHash = try writeAndHash(goodData, to: dir.appendingPathComponent(TinyASR.modelFile))
+        try badData.write(to: dir.appendingPathComponent(TinyASR.vadFile))
+        let expectedVadData = Data("valid-vad".utf8)
+        let expectedVadFile = dir.appendingPathComponent("expected.vad")
+        let expectedVadHash = try writeAndHash(expectedVadData, to: expectedVadFile)
+        try? FileManager.default.removeItem(at: expectedVadFile)
+
+        let assets = [
+            TinyASR.Asset(
+                name: TinyASR.modelFile,
+                compressedName: "\(TinyASR.modelFile).gz",
+                compressedSize: 100,
+                compressedSHA256: "",
+                extractedSHA256: goodHash,
+                url: URL(string: "https://example.invalid/\(TinyASR.modelFile).gz")!
+            ),
+            TinyASR.Asset(
+                name: TinyASR.vadFile,
+                compressedName: "\(TinyASR.vadFile).gz",
+                compressedSize: 50,
+                compressedSHA256: "",
+                extractedSHA256: expectedVadHash,
+                url: URL(string: "https://example.invalid/\(TinyASR.vadFile).gz")!
+            ),
+        ]
+
+        XCTAssertFalse(TinyASR.verifyFiles(in: dir, assets: assets))
+        XCTAssertTrue(TinyASR.repairCorruptFiles(in: dir, assets: assets))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent(TinyASR.modelFile).path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent(TinyASR.vadFile).path))
+
+        try expectedVadData.write(to: dir.appendingPathComponent(TinyASR.vadFile))
+        XCTAssertTrue(TinyASR.verifyFiles(in: dir, assets: assets))
+        XCTAssertFalse(TinyASR.repairCorruptFiles(in: dir, assets: assets))
+    }
+
+    private func writeAndHash(_ data: Data, to url: URL) throws -> String {
+        try data.write(to: url)
+        return try TinyASR.sha256Hex(of: url)
     }
 
     func testPrepareAudioPrependsLeadSilenceSanitizesNonFiniteAndClampsSamples() {

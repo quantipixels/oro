@@ -28,7 +28,7 @@ public enum SpeechModel: String, CaseIterable, Identifiable, Sendable {
         case .v3: return "25 languages · 461 MB"
         case .v2: return "English only, a little more accurate · 443 MB"
         case .cohere2Nano: return "14 languages, drops fillers · 435 MB"
-        case .tinyAsr: return "English · 39 MB, built-in"
+        case .tinyAsr: return "English · 39 MB"
         }
     }
 
@@ -39,7 +39,8 @@ public enum SpeechModel: String, CaseIterable, Identifiable, Sendable {
         case .cohere2Nano:
             return MLModelConfigurationUtils.defaultModelsDirectory(for: CohereAsrConfig.Model.transcribe2Nano.repo)
         case .tinyAsr:
-            preconditionFailure("TinyASR is bundled and has no download cache directory.")
+            return TinyASR.defaultCacheDirectory()
+                ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Oro/tinyasr", isDirectory: true)
         }
     }
 
@@ -114,7 +115,7 @@ public enum SpeechModel: String, CaseIterable, Identifiable, Sendable {
                 }
             )
         case .tinyAsr:
-            throw TinyASRError.notDownloadable
+            try await TinyASR.download(progress: progress)
         }
     }
 
