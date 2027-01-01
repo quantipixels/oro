@@ -32,10 +32,11 @@ let package = Package(
         .target(name: "OroCore", swiftSettings: [.swiftLanguageMode(.v6)]),
         // The microphone. No FluidAudio: logging, levels and samples leave through closures.
         .target(name: "OroMac", dependencies: ["OroObjC", "OroCore"], swiftSettings: [.swiftLanguageMode(.v6)]),
-        // Recorded audio to written text. The only target that imports FluidAudio.
+        .binaryTarget(name: "CTinyASR", path: "Vendor/CTinyASR.xcframework"),
+        // Recorded audio to written text. The only target that imports FluidAudio and CTinyASR.
         .target(
             name: "OroSpeech",
-            dependencies: ["OroCore", .product(name: "FluidAudio", package: "FluidAudio")],
+            dependencies: ["OroCore", "CTinyASR", .product(name: "FluidAudio", package: "FluidAudio")],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .executableTarget(

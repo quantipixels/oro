@@ -274,6 +274,8 @@ struct ModelPage: View {
         switch settings.model {
         case .v2:
             return "Parakeet v2 writes English only."
+        case .tinyAsr:
+            return "TinyASR writes English only."
         case .cohere2Nano:
             return "Auto-detects, or uses a single European language when picked."
         case .v3:

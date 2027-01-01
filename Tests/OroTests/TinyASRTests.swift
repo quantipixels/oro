@@ -1,0 +1,152 @@
+import Foundation
+import XCTest
+@testable import Oro
+@testable import OroSpeech
+
+final class TinyASRTests: XCTestCase {
+    private func makeTempDir(_ prefix: String = "oro-tinyasr") throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("\(prefix)-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return dir
+    }
+
+    private func populateModels(in dir: URL, model: Bool = true, vad: Bool = true) throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if model { try Data().write(to: dir.appendingPathComponent(TinyASR.modelFile)) }
+        if vad { try Data().write(to: dir.appendingPathComponent(TinyASR.vadFile)) }
+    }
+
+    func testResolverPrefersExplicitOverrideOverEnvironmentAndBundle() throws {
+        let overrideDir = try makeTempDir("override")
+        let envDir = try makeTempDir("env")
+        let resourcesDir = try makeTempDir("resources")
+        try populateModels(in: overrideDir)
+        try populateModels(in: envDir)
+        try populateModels(in: resourcesDir.appendingPathComponent(TinyASR.bundleSubdirectory))
+
+        let resolved = try TinyASR.resolve(
+            override: overrideDir,
+            environment: [TinyASR.environmentKey: envDir.path],
+            bundleResources: resourcesDir
+        )
+        XCTAssertEqual(resolved.directory, overrideDir)
+        XCTAssertEqual(resolved.model.lastPathComponent, TinyASR.modelFile)
+        XCTAssertEqual(resolved.vad.lastPathComponent, TinyASR.vadFile)
+    }
+
+    func testResolverPrefersEnvironmentOverBundle() throws {
+        let envDir = try makeTempDir("env")
+        let resourcesDir = try makeTempDir("resources")
+        try populateModels(in: envDir)
+        try populateModels(in: resourcesDir.appendingPathComponent(TinyASR.bundleSubdirectory))
+
+        let resolved = try TinyASR.resolve(
+            override: nil,
+            environment: [TinyASR.environmentKey: envDir.path],
+            bundleResources: resourcesDir
+        )
+        XCTAssertEqual(resolved.directory.standardizedFileURL.path, envDir.standardizedFileURL.path)
+    }
+
+    func testResolverFallsBackToBundleTinyAsrDirectory() throws {
+        let resourcesDir = try makeTempDir("resources")
+        let bundled = resourcesDir.appendingPathComponent(TinyASR.bundleSubdirectory)
+        try populateModels(in: bundled)
+
+        let resolved = try TinyASR.resolve(override: nil, environment: [:], bundleResources: resourcesDir)
+        XCTAssertEqual(resolved.directory.standardizedFileURL.path, bundled.standardizedFileURL.path)
+    }
+
+    func testResolverReportsMissingFilesClearlyWithoutSilentFallback() throws {
+        let envDir = try makeTempDir("env-incomplete")
+        let resourcesDir = try makeTempDir("resources-complete")
+        try populateModels(in: envDir, model: true, vad: false)
+        try populateModels(in: resourcesDir.appendingPathComponent(TinyASR.bundleSubdirectory))
+
+        XCTAssertThrowsError(try TinyASR.resolve(
+            override: nil,
+            environment: [TinyASR.environmentKey: envDir.path],
+            bundleResources: resourcesDir
+        )) { error in
+            XCTAssertEqual(
+                error as? TinyASRError,
+                .missingResources(searched: [envDir.path], missingFiles: [TinyASR.vadFile])
+            )
+            XCTAssertTrue(error.localizedDescription.contains(TinyASR.vadFile))
+            XCTAssertTrue(error.localizedDescription.contains(envDir.path))
+        }
+        XCTAssertFalse(TinyASR.isAvailable(
+            override: nil,
+            environment: [TinyASR.environmentKey: envDir.path],
+            bundleResources: resourcesDir
+        ))
+    }
+
+    func testResolverReportsNoDirectoriesWhenUnconfigured() {
+        XCTAssertThrowsError(try TinyASR.resolve(override: nil, environment: [:], bundleResources: nil)) { error in
+            XCTAssertEqual(
+                error as? TinyASRError,
+                .missingResources(searched: [], missingFiles: [TinyASR.modelFile, TinyASR.vadFile])
+            )
+        }
+    }
+
+    func testPrepareAudioPrependsLeadSilenceAndSanitizesNonFiniteSamples() {
+        let input: [Float] = [0.25, .nan, -0.5, .infinity, -.infinity]
+        let prepared = TinyASREngine.prepareAudio(input, leadSilenceSamples: 4)
+        XCTAssertEqual(prepared, [0, 0, 0, 0, 0.25, 0, -0.5, 0, 0])
+        XCTAssertEqual(TinyASREngine.prepareAudio([0.1], leadSilenceSamples: TinyASR.leadSilenceSamples).count, 9_601)
+    }
+
+    func testJoinWordsHandlesSpacingAndJoinFlagAcrossChunks() throws {
+        let chunks = [
+            #"[{"text":"Hello,","start":0.10,"end":0.40},{"text":"world","start":0.45,"end":0.80}]"#,
+            #"[{"text":"!","start":0.80,"end":0.85,"join":true},{"text":"Next","start":1.00,"end":1.20}]"#,
+        ]
+        XCTAssertEqual(try TinyASREngine.joinWords(from: chunks), "Hello, world! Next")
+        XCTAssertEqual(try TinyASREngine.joinWords(from: []), "")
+    }
+
+    func testBackendTinyAsrLoadsTranscribesAndAppliesWordFixes() async throws {
+        let files: TinyASR.Files
+        do {
+            files = try TinyASR.resolve()
+        } catch {
+            throw XCTSkip("TinyASR models unavailable (set \(TinyASR.environmentKey)): \(error.localizedDescription)")
+        }
+
+        let wordsFile = try makeTempDir("words").appendingPathComponent("words.txt")
+        try "meeting -> standup\n".write(to: wordsFile, atomically: true, encoding: .utf8)
+
+        let speech = Speech(
+            words: wordsFile,
+            tinyAsr: files.directory,
+            listening: true,
+            endSilence: Int(0.3 * Double(sampleRate)),
+            warmUpSilence: sampleRate,
+            log: { _ in }
+        )
+        try await speech.load(.tinyAsr)
+        try await speech.warmUp()
+
+        // Silence produces empty output without crashing.
+        let silent = try await speech.write([Float](repeating: 0, count: sampleRate))
+        XCTAssertEqual(silent, "")
+
+        // Synthesize a short clip with macOS `say` and transcribe end-to-end.
+        let aiff = try makeTempDir("audio").appendingPathComponent("sample.aiff")
+        let say = Process()
+        say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        say.arguments = ["-o", aiff.path, "Please schedule the meeting for tomorrow morning."]
+        try say.run()
+        say.waitUntilExit()
+        try XCTSkipUnless(say.terminationStatus == 0, "macOS say failed")
+
+        let samples = try Speech.samples(inFile: aiff.path)
+        let text = try await speech.write(samples)
+        XCTAssertFalse(text.isEmpty)
+        XCTAssertTrue(text.lowercased().contains("tomorrow"), "unexpected transcript: \(text)")
+        XCTAssertTrue(text.lowercased().contains("standup"), "expected words.txt fix in: \(text)")
+    }
+}
