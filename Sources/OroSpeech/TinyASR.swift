@@ -104,16 +104,32 @@ public enum TinyASR {
 }
 
 /// Optional context biasing hints passed to `tinyasr_file_set_context`.
-struct TinyASRContext: Sendable {
+struct TinyASRContext: Sendable, Equatable {
     var title: String?
     var description: String?
     var caption: String?
     var score: Float = 0
+
+    static func from(terms: [String]) -> TinyASRContext? {
+        let cleaned = terms
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !cleaned.isEmpty else { return nil }
+        return TinyASRContext(description: cleaned.joined(separator: ", "))
+    }
+
+    var isEmpty: Bool {
+        (title?.isEmpty ?? true) && (description?.isEmpty ?? true) && (caption?.isEmpty ?? true)
+    }
 }
 
 private struct TinyASRWord: Decodable {
     let text: String
     let join: Bool?
+}
+
+private struct TinyASRModelHandle: @unchecked Sendable {
+    let pointer: OpaquePointer
 }
 
 /// Owns a loaded `tinyasr_models` handle and serializes all C FFI calls off Swift's cooperative pool.
@@ -122,27 +138,40 @@ final class TinyASREngine: @unchecked Sendable {
     private let queue: DispatchQueue
     private let leadSilenceSamples: Int
 
-    init(
+    private init(model: OpaquePointer, queue: DispatchQueue, leadSilenceSamples: Int) {
+        self.model = model
+        self.queue = queue
+        self.leadSilenceSamples = leadSilenceSamples
+    }
+
+    /// Loads model weights and configures threads on the dedicated serial queue off Swift's cooperative pool.
+    static func load(
         modelURL: URL,
         vadURL: URL,
         threads: UInt32 = TinyASR.defaultThreads,
         queueLabel: String = "OroSpeech.tinyAsr",
         leadSilenceSamples: Int = TinyASR.leadSilenceSamples
-    ) throws {
-        var errorBuffer = [CChar](repeating: 0, count: 512)
-        let loaded = modelURL.path.withCString { modelPath in
-            vadURL.path.withCString { vadPath in
-                tinyasr_load_file(modelPath, vadPath, &errorBuffer, errorBuffer.count)
+    ) async throws -> TinyASREngine {
+        let queue = DispatchQueue(label: queueLabel, qos: .userInitiated)
+        let clampedLeadSilence = max(0, leadSilenceSamples)
+        let handle: TinyASRModelHandle = try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                var errorBuffer = [CChar](repeating: 0, count: 512)
+                let loaded = modelURL.path.withCString { modelPath in
+                    vadURL.path.withCString { vadPath in
+                        tinyasr_load_file(modelPath, vadPath, &errorBuffer, errorBuffer.count)
+                    }
+                }
+                guard let loaded else {
+                    let reason = Self.string(from: errorBuffer)
+                    continuation.resume(throwing: TinyASRError.loadFailed(reason.isEmpty ? "unknown error" : reason))
+                    return
+                }
+                tinyasr_set_threads(loaded, threads)
+                continuation.resume(returning: TinyASRModelHandle(pointer: loaded))
             }
         }
-        guard let loaded else {
-            let reason = Self.string(from: errorBuffer)
-            throw TinyASRError.loadFailed(reason.isEmpty ? "unknown error" : reason)
-        }
-        tinyasr_set_threads(loaded, threads)
-        self.model = loaded
-        self.queue = DispatchQueue(label: queueLabel, qos: .userInitiated)
-        self.leadSilenceSamples = max(0, leadSilenceSamples)
+        return TinyASREngine(model: handle.pointer, queue: queue, leadSilenceSamples: clampedLeadSilence)
     }
 
     deinit {
@@ -227,11 +256,17 @@ final class TinyASREngine: @unchecked Sendable {
         return try Self.joinWords(from: jsonChunks)
     }
 
+    static func sanitizedContextScore(_ score: Float) -> Float {
+        score.isFinite && score > 0 ? score : 0
+    }
+
     private static func applyContext(_ context: TinyASRContext, to file: OpaquePointer) {
+        guard !context.isEmpty else { return }
+        let score = sanitizedContextScore(context.score)
         withOptionalCString(context.title) { titlePtr in
             withOptionalCString(context.description) { descriptionPtr in
                 withOptionalCString(context.caption) { captionPtr in
-                    tinyasr_file_set_context(file, titlePtr, descriptionPtr, captionPtr, context.score)
+                    tinyasr_file_set_context(file, titlePtr, descriptionPtr, captionPtr, score)
                 }
             }
         }
@@ -250,11 +285,12 @@ final class TinyASREngine: @unchecked Sendable {
     }
 
     static func prepareAudio(_ audio: [Float], leadSilenceSamples: Int) -> [Float] {
+        let lead = max(0, leadSilenceSamples)
         var padded = [Float]()
-        padded.reserveCapacity(leadSilenceSamples + audio.count)
-        padded.append(contentsOf: repeatElement(Float(0), count: leadSilenceSamples))
+        padded.reserveCapacity(lead + audio.count)
+        padded.append(contentsOf: repeatElement(Float(0), count: lead))
         for sample in audio {
-            padded.append(sample.isFinite ? sample : 0)
+            padded.append(sample.isFinite ? min(1, max(-1, sample)) : 0)
         }
         return padded
     }

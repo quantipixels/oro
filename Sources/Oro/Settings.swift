@@ -78,21 +78,38 @@ final class Settings: ObservableObject {
 
     /// `saving` is false for the command line: its arguments (`-model v2`) read like saved choices,
     /// so a first launch would look like an earlier user's and keep the wrong hotkey.
-    init(defaults: UserDefaults = .standard, saving: Bool = true) {
+    init(
+        defaults: UserDefaults = .standard,
+        saving: Bool = true,
+        v3Downloaded: () -> Bool = { SpeechModel.v3.isDownloaded },
+        historyExists: () -> Bool = { FileManager.default.fileExists(atPath: Config.Paths.history.path) }
+    ) {
         self.defaults = defaults
+        // Evaluate prior usage before writing default hotkey or model.
+        let hasHistory = historyExists()
+        let usedBefore = defaults.object(forKey: Config.Key.mode) != nil
+            || defaults.object(forKey: Config.Key.model) != nil
+            || defaults.string(forKey: Config.Key.whatsNewShown) != nil
+            || hasHistory
         mode = Mode(rawValue: defaults.string(forKey: Config.Key.mode) ?? "") ?? .hold
         if let saved = defaults.data(forKey: Config.Key.hotkey).flatMap({ try? JSONDecoder().decode(Hotkey.self, from: $0) }) {
             hotkey = saved
         } else {
             // New installs hold fn; anyone who used Oro before keeps Right ⌥, the old default.
             // Saved now, so the choice holds on later launches.
-            let usedBefore = defaults.object(forKey: Config.Key.mode) != nil || defaults.object(forKey: Config.Key.model) != nil
-                || defaults.string(forKey: Config.Key.whatsNewShown) != nil || FileManager.default.fileExists(atPath: Config.Paths.history.path)
             let chosen: Hotkey = usedBefore ? .rightOption : .fn
             if saving { defaults.set(try? JSONEncoder().encode(chosen), forKey: Config.Key.hotkey) }
             hotkey = chosen
         }
-        model = SpeechModel(rawValue: defaults.string(forKey: Config.Key.model) ?? "") ?? .v3
+        if let savedModel = defaults.string(forKey: Config.Key.model).flatMap(SpeechModel.init(rawValue:)) {
+            model = savedModel
+        } else {
+            // Resolve once: saved key -> v3 on disk -> prior dictation history -> .tinyAsr.
+            // Saved now so later launches do not re-decide.
+            let chosen: SpeechModel = (v3Downloaded() || hasHistory) ? .v3 : .tinyAsr
+            if saving { defaults.set(chosen.rawValue, forKey: Config.Key.model) }
+            model = chosen
+        }
         holdDelay = defaults.object(forKey: Config.Key.holdDelay) as? Double ?? 0.3
         languages = (defaults.stringArray(forKey: Config.Key.languages) ?? ["en"]).compactMap(SpokenLanguage.init(rawValue:))
         listenForWords = defaults.bool(forKey: Config.Key.listenForWords)

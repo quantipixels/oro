@@ -85,7 +85,8 @@ public actor Speech {
         audio.append(contentsOf: recorded)
         audio.append(contentsOf: repeatElement(Float(0), count: endSilence))
         let spotter = await currentSpotter(spots: backend.spots)
-        let text = try await backend.write(audio, languages, spotter, mark)
+        let contextTerms = words.terms.keys.sorted()
+        let text = try await backend.write(audio, languages, spotter, contextTerms, mark)
         mark(.wordFixes, true)
         defer { mark(.wordFixes, false) }
         return words.apply(text.trimmingCharacters(in: .whitespacesAndNewlines))

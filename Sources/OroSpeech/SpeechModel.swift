@@ -136,7 +136,7 @@ public enum SpeechModel: String, CaseIterable, Identifiable, Sendable {
             return .cohere(CoherePipeline(), models)
         case .tinyAsr:
             let files = try TinyASR.resolve(override: tinyAsrDirectory)
-            let engine = try TinyASREngine(modelURL: files.model, vadURL: files.vad, queueLabel: tinyAsrQueueLabel)
+            let engine = try await TinyASREngine.load(modelURL: files.model, vadURL: files.vad, queueLabel: tinyAsrQueueLabel)
             return .tinyAsr(engine)
         }
     }
