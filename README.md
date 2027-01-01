@@ -87,9 +87,8 @@ It signs with `ORO_SIGN_IDENTITY` if set, else your Apple Development certificat
 - Not an editor, notes app or meeting recorder: Oro writes into whatever app you're using.
 - No plugins or scripting.
 
-## Design and code
+## Code
 
-- [DESIGN.md](DESIGN.md): how Oro looks and why, and where its values live.
 - [CODING_STANDARDS.md](CODING_STANDARDS.md): what a reviewer checks.
 - To replace the drawn app icon, put a 1024×1024 `AppIcon.png` in `Brand/`.
 
