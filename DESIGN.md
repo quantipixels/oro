@@ -1,6 +1,6 @@
 # Design
 
-How Oro looks and moves, and why. The values live in `Sources/Oro/Design.swift` (layout, status, motion) and `Sources/Oro/Brand.swift` (name, colours, icon, sounds). `Brand/design-system.html` shows every value and when to use it; open it in a browser. `build.sh` fails if any other file sets a colour or opacity directly.
+How Oro looks and moves, and why. The values live in `Sources/Oro/Design.swift` (layout, status, motion) and `Sources/Oro/Brand.swift` (name, colours, icon, sounds). `Brand/design-system.html` shows every value and when to use it; open it in a browser. `.swiftlint.yml` fails if any other file sets a colour or opacity directly.
 
 ## Colour
 
