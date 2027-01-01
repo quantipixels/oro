@@ -111,19 +111,24 @@ enum Brand {
         context.fillPath()
         context.restoreGState()
 
-        func shade(_ outline: [CGPath], _ stops: [(colour: NSColor, at: CGFloat)]) {
+        func shade(_ outline: [CGPath], _ stops: [(colour: NSColor, at: CGFloat)],
+                   from start: CGPoint = CGPoint(x: 50, y: tile.minY),
+                   to end: CGPoint = CGPoint(x: 50, y: tile.maxY),
+                   options: CGGradientDrawingOptions = []) {
             context.saveGState()
             outline.forEach(context.addPath)
             context.clip(using: .evenOdd)
             let gradient = CGGradient(colorsSpace: srgb, colors: stops.map(\.colour.cgColor) as CFArray,
                                       locations: stops.map(\.at))!
-            context.drawLinearGradient(gradient, start: CGPoint(x: 50, y: tile.minY), end: CGPoint(x: 50, y: tile.maxY), options: [])
+            context.drawLinearGradient(gradient, start: start, end: end, options: options)
             context.restoreGState()
         }
         shade([shape], [(iconTop, 0), (iconBottom, 0.7), (iconBottom, 1)])
         let inner = CGPath(roundedRect: tile.insetBy(dx: 1.2, dy: 1.2), cornerWidth: 21.8, cornerHeight: 21.8, transform: nil)
         shade([shape, inner], [(.white.withAlphaComponent(0.5), 0), (.white.withAlphaComponent(0.06), 0.4),
-                               (.white.withAlphaComponent(0.22), 1)])
+                               (.white.withAlphaComponent(0.22), 1)],
+              from: CGPoint(x: 4.7, y: 4.7), to: CGPoint(x: 50, y: 95.3),
+              options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
 
         context.saveGState()
         context.translateBy(x: 50, y: 50)
