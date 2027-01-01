@@ -331,7 +331,7 @@ struct AboutPage: View {
                 .frame(width: Design.Prefs.iconArt, height: Design.Prefs.iconArt)
                 .padding((Design.Prefs.icon - Design.Prefs.iconArt) / 2)
                 .accessibilityHidden(true)
-            VStack(spacing: Design.Space.xxs) {
+            VStack(spacing: Design.Space.xxs + Design.Space.xs) {
                 Text(Brand.name).font(Design.Font.appName).accessibilityAddTraits(.isHeader)
                 Text("Version \(updater.current)").foregroundStyle(Design.Colour.secondary)
             }
