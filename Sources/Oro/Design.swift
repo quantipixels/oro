@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The sizes, colours, opacities and timings Oro's screens are built from.
 /// Views use these names instead of raw numbers or colours; build.sh and CI
-/// fail if one slips in. Brand/design-system.html explains when to use each one.
+/// fail if one slips in.
 /// Brand.swift holds identity (name, icon, sounds); this file holds layout.
 enum Design {
     /// Gaps and padding on a 4-point grid. The closer two things are related,
@@ -436,11 +436,10 @@ enum Design {
 
 /// What Oro is doing. Each state has one colour, shown by the status dot in Settings; the pill says it with strokes. Rose means listening and nothing else.
 enum Status {
-    case listening, writing, downloading, attention, failed, done
+    case writing, downloading, attention, failed, done
 
     var nsColor: NSColor {
         switch self {
-        case .listening: Brand.accent
         case .writing: .white
         case .downloading: .systemCyan
         case .attention: .systemOrange
@@ -459,7 +458,6 @@ enum Status {
     /// does not (white 1.2, cyan 1.8, green 1.9, orange 1.9, red 3.0).
     var lightRing: NSColor {
         switch self {
-        case .listening: Brand.windowAccentLight
         case .writing: NSColor(srgbRed: 0x6E / 255, green: 0x6E / 255, blue: 0x73 / 255, alpha: 1)
         case .downloading: NSColor(srgbRed: 0x0E / 255, green: 0x6E / 255, blue: 0x96 / 255, alpha: 1)
         case .attention: NSColor(srgbRed: 0xA8 / 255, green: 0x52 / 255, blue: 0x00 / 255, alpha: 1)

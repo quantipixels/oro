@@ -442,9 +442,9 @@ final class Oro: NSObject, NSApplicationDelegate {
             if let take = takes[id] { openMicrophone(for: take) }
         case .closeMicrophone:
             microphone.close()
-        case .openSpeechSettings:
+        case .openModelSettings:
             openSettings(page: .model)
-        case .openGeneralSettings:
+        case .openPermissionsSettings:
             openSettings(page: .permissions)  // a missing permission
         case .stopWaitingForClick:
             _ = cancelWaitingForClick(forNewTake: true)
@@ -809,7 +809,7 @@ final class Oro: NSObject, NSApplicationDelegate {
 
     // MARK: Windows
 
-    @objc func showHistory() {
+    func showHistory() {
         let window = windows.history(history) { [weak self] text, app in
             guard let app = app as? NSRunningApplication else {
                 // There is no app to go back to, so there is no box: the text stays on the clipboard.
@@ -831,7 +831,7 @@ final class Oro: NSObject, NSApplicationDelegate {
     func openSettings(page: SettingsPage?) {
         settings.refreshStartAtLogin()
         settingsSession.open(page)
-        show("\(Brand.name) Settings", closed: { [weak self] in
+        let window = windows.window("\(Brand.name) Settings", closed: { [weak self] in
             self?.cancelHotkeyRecording()
             self?.settingsSession.close()
         }, dress: SettingsView.dress) {
@@ -842,16 +842,11 @@ final class Oro: NSObject, NSApplicationDelegate {
                 editWords: { [weak self] in self?.editWords() },
                 whatsNew: { [weak self] in self?.showCurrentNotes() }))
         }
-    }
-
-    func show<V: View>(_ title: String, closed: @escaping () -> Void = {}, dress: (NSWindow) -> Void = { _ in },
-                       _ view: () -> V) {
-        let window = windows.window(title, closed: closed, dress: dress, view)
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
     }
 
-    @objc func editWords() {
+    func editWords() {
         let folder = Config.Paths.words.deletingLastPathComponent()
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

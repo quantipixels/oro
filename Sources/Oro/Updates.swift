@@ -4,7 +4,7 @@ import AppKit
 extension Oro {
     // MARK: Updates
 
-    @objc func checkForUpdates() {
+    func checkForUpdates() {
         updater.check { [weak self] version in
             guard let self else { return }
             if let version { return offerUpdateWhenIdle(version) }
@@ -19,7 +19,7 @@ extension Oro {
         }
     }
 
-    @objc func installUpdate() {
+    func installUpdate() {
         guard !updater.busy, let version = updater.available else { return }
         offerUpdate(version)
     }
@@ -70,17 +70,16 @@ extension Oro {
     // MARK: What's new
 
     /// Once per version: the first launch after an update shows what changed.
-    /// A fresh install (nothing dictated yet) shows nothing; Settings is open for setup.
+    /// A fresh install (no previously shown version recorded) shows nothing; Settings is open for setup.
     func whatsNewAfterUpdate() {
         let key = Config.Key.whatsNewShown
         let shown = UserDefaults.standard.string(forKey: key)
         UserDefaults.standard.set(updater.current, forKey: key)
-        let installedBefore = shown != nil || !history.entries.isEmpty
-        if shown != updater.current, installedBefore { showCurrentNotes() }
+        if let shown, shown != updater.current { showCurrentNotes() }
     }
 
     /// The notes for this version, bundled from releases/<version>.md.
-    @objc func showCurrentNotes() {
+    func showCurrentNotes() {
         let file = Bundle.main.url(forResource: "WhatsNew", withExtension: "md")
         showWhatsNew(updater.current, file.flatMap { try? String(contentsOf: $0, encoding: .utf8) })
     }

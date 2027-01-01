@@ -9,8 +9,6 @@ import OroCore
 /// the text stays there too and the outcome says why.
 /// Takes finished close together are delivered one at a time, so they never share the clipboard.
 final class Paster {
-    typealias Outcome = PasteOutcome
-
     private let poll = Poll(now: { ProcessInfo.processInfo.systemUptime },
                             after: { delay, work in DispatchQueue.main.asyncAfter(deadline: .now() + delay) { work() } })
 
@@ -23,7 +21,7 @@ final class Paster {
         return now.secure ? "Password field" : nil
     }
 
-    func deliver(_ text: String, to target: Focus?, stages: Stages = Stages(), done: @escaping (Outcome) -> Void) {
+    func deliver(_ text: String, to target: Focus?, stages: Stages = Stages(), done: @escaping (PasteOutcome) -> Void) {
         pastes.append { [weak self] in self?.paste(text, into: target, stages: stages, done: done) }
         if pastes.count == 1 { pastes[0]() }
     }
@@ -33,7 +31,7 @@ final class Paster {
         pastes.first?()
     }
 
-    private func paste(_ text: String, into target: Focus?, stages: Stages, done: @escaping (Outcome) -> Void) {
+    private func paste(_ text: String, into target: Focus?, stages: Stages, done: @escaping (PasteOutcome) -> Void) {
         stages.begin(.paste)
         let ended = {
             stages.end(.paste)
@@ -57,7 +55,7 @@ final class Paster {
             self.finished()
         }
         let begun = Date()
-        let succeed = { (outcome: Outcome) in
+        let succeed = { (outcome: PasteOutcome) in
             log(String(format: "%@ in %.2fs", outcome == .pasted ? "pasted" : "sent unchecked", Date().timeIntervalSince(begun)))
             ended()
             done(outcome)

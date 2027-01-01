@@ -147,4 +147,24 @@ final class SpeechTests: XCTestCase {
         XCTAssertEqual(text, "ok")
         XCTAssertEqual(seen.withLock { $0 }, ["Kubernetes", "PostgreSQL"])
     }
+
+    func testWriteAndWarmUpThrowBeforeAModelIsLoaded() async {
+        let speech = speech()
+        do {
+            _ = try await speech.write([0])
+            XCTFail("expected write to throw before load")
+        } catch let error as SpeechError {
+            XCTAssertEqual(error, .modelNotLoaded)
+        } catch {
+            XCTFail("unexpected error: \(error)")
+        }
+        do {
+            try await speech.warmUp()
+            XCTFail("expected warmUp to throw before load")
+        } catch let error as SpeechError {
+            XCTAssertEqual(error, .modelNotLoaded)
+        } catch {
+            XCTFail("unexpected error: \(error)")
+        }
+    }
 }

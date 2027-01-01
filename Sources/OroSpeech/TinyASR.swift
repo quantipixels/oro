@@ -105,9 +105,7 @@ public enum TinyASR {
 
 /// Optional context biasing hints passed to `tinyasr_file_set_context`.
 struct TinyASRContext: Sendable, Equatable {
-    var title: String?
     var description: String?
-    var caption: String?
     var score: Float = 0
 
     static func from(terms: [String]) -> TinyASRContext? {
@@ -119,7 +117,7 @@ struct TinyASRContext: Sendable, Equatable {
     }
 
     var isEmpty: Bool {
-        (title?.isEmpty ?? true) && (description?.isEmpty ?? true) && (caption?.isEmpty ?? true)
+        description?.isEmpty ?? true
     }
 }
 
@@ -263,12 +261,8 @@ final class TinyASREngine: @unchecked Sendable {
     private static func applyContext(_ context: TinyASRContext, to file: OpaquePointer) {
         guard !context.isEmpty else { return }
         let score = sanitizedContextScore(context.score)
-        withOptionalCString(context.title) { titlePtr in
-            withOptionalCString(context.description) { descriptionPtr in
-                withOptionalCString(context.caption) { captionPtr in
-                    tinyasr_file_set_context(file, titlePtr, descriptionPtr, captionPtr, score)
-                }
-            }
+        withOptionalCString(context.description) { descriptionPtr in
+            tinyasr_file_set_context(file, nil, descriptionPtr, nil, score)
         }
     }
 

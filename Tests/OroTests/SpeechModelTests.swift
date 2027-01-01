@@ -88,11 +88,11 @@ final class SpeechModelTests: XCTestCase {
         XCTAssertFalse(checkedDisk)
     }
 
-    func testModeKeyAloneStillEvaluatesUsedBeforeBeforeWritingHotkey() {
+    func testModeKeyAloneDoesNotKeepLegacyHotkey() {
         let (defaults, _) = makeDefaults("mode-only")
         defaults.set(Mode.toggle.rawValue, forKey: Config.Key.mode)
         let settings = Settings(defaults: defaults, saving: true, v3Downloaded: { false }, historyExists: { false })
-        XCTAssertEqual(settings.hotkey, .rightOption)
+        XCTAssertEqual(settings.hotkey, .fn)
         XCTAssertEqual(settings.model, .tinyAsr)
         XCTAssertEqual(defaults.string(forKey: Config.Key.model), SpeechModel.tinyAsr.rawValue)
     }
@@ -131,9 +131,8 @@ final class SpeechModelTests: XCTestCase {
 
     /// The names are spelled out: they are what people have on disk.
     func testCohereCountsAsDownloadedOnlyWithAWholeSet() throws {
-        let new = ["cohere_encoder_v3.mlmodelc", "cohere_decoder_cache_external_v5_int8.mlmodelc",
-                   "cohere_cross_kv.mlmodelc", "vocab.json"]
-        let old = ["cohere_encoder.mlmodelc", "cohere_decoder_cache_external_v3.mlmodelc", "vocab.json"]
+        let current = ["cohere_encoder_v3.mlmodelc", "cohere_decoder_cache_external_v5_int8.mlmodelc",
+                       "cohere_cross_kv.mlmodelc", "vocab.json"]
 
         func exists(_ names: [String]) throws -> Bool {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("oro-cohere-\(UUID().uuidString)")
@@ -143,14 +142,12 @@ final class SpeechModelTests: XCTestCase {
             return SpeechModel.cohereModelsExist(in: folder)
         }
 
-        XCTAssertTrue(try exists(new))
-        XCTAssertTrue(try exists(old))
+        XCTAssertTrue(try exists(current))
         XCTAssertFalse(try exists([]))
-        for set in [new, old] {
-            for missing in set { XCTAssertFalse(try exists(set.filter { $0 != missing }), "without \(missing)") }
+        for missing in current {
+            XCTAssertFalse(try exists(current.filter { $0 != missing }), "without \(missing)")
         }
-        // The library takes the newest decoder it finds, and that one can't run without cohere_cross_kv.
-        XCTAssertFalse(try exists(old + [new[1]]))
-        XCTAssertTrue(try exists(old + [new[1], new[2]]))
+        // The library takes the INT8 decoder wherever it finds it, and that one can't run without cohere_cross_kv.
+        XCTAssertFalse(try exists([current[1]]))
     }
 }

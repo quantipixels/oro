@@ -76,8 +76,7 @@ final class Settings: ObservableObject {
         if startAtLogin != enabled { startAtLogin = enabled }
     }
 
-    /// `saving` is false for the command line: its arguments (`-model v2`) read like saved choices,
-    /// so a first launch would look like an earlier user's and keep the wrong hotkey.
+    /// `saving` is false for the command line and temporary instances so resolved defaults are not written to `defaults`.
     init(
         defaults: UserDefaults = .standard,
         saving: Bool = true,
@@ -87,17 +86,13 @@ final class Settings: ObservableObject {
         self.defaults = defaults
         // Evaluate prior usage before writing default hotkey or model.
         let hasHistory = historyExists()
-        let usedBefore = defaults.object(forKey: Config.Key.mode) != nil
-            || defaults.object(forKey: Config.Key.model) != nil
-            || defaults.string(forKey: Config.Key.whatsNewShown) != nil
-            || hasHistory
         mode = Mode(rawValue: defaults.string(forKey: Config.Key.mode) ?? "") ?? .hold
         if let saved = defaults.data(forKey: Config.Key.hotkey).flatMap({ try? JSONDecoder().decode(Hotkey.self, from: $0) }) {
             hotkey = saved
         } else {
-            // New installs hold fn; anyone who used Oro before keeps Right ⌥, the old default.
+            // New installs hold fn; anyone with prior dictation history keeps Right ⌥, the old default.
             // Saved now, so the choice holds on later launches.
-            let chosen: Hotkey = usedBefore ? .rightOption : .fn
+            let chosen: Hotkey = hasHistory ? .rightOption : .fn
             if saving { defaults.set(try? JSONEncoder().encode(chosen), forKey: Config.Key.hotkey) }
             hotkey = chosen
         }

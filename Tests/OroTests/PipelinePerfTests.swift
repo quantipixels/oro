@@ -1,4 +1,3 @@
-import AppKit
 import XCTest
 @testable import Oro
 import OroCore
@@ -20,7 +19,6 @@ final class PipelinePerfTests: XCTestCase {
 
         let drained = take.drainSamples()
         XCTAssertEqual(drained.count, 8 * 512)
-        XCTAssertTrue(take.samples.isEmpty)
         XCTAssertTrue(take.drainSamples().isEmpty)
     }
 
