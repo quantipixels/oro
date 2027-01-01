@@ -10,4 +10,4 @@ Please report vulnerabilities privately through [GitHub Security Advisories](htt
 
 ## Privacy Note
 
-Speech recognition runs locally on your Mac with no account or cloud backend. The network is used only to download optional speech models and check for updates; dictated text and clipboard contents are never sent off-device or written to logs.
+Speech recognition runs locally on your Mac with no account or cloud backend. The network is used only to download optional speech models and check for and download updates; Oro never sends dictated text or clipboard contents off-device or writes them to logs.

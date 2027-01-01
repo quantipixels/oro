@@ -70,7 +70,7 @@ extension Oro {
     // MARK: What's new
 
     /// Once per version: the first launch after an update shows what changed.
-    /// A fresh install (nothing dictated yet) shows nothing; Settings is open for setup.
+    /// A fresh install (no previously shown version recorded) shows nothing; Settings is open for setup.
     func whatsNewAfterUpdate() {
         let key = Config.Key.whatsNewShown
         let shown = UserDefaults.standard.string(forKey: key)

@@ -2,11 +2,6 @@ import FluidAudio
 import Foundation
 import OroCore
 
-/// Turns recorded audio into the text Oro pastes: the speech model, then the
-/// word spotter when listening for words is on, then the fixes from words.txt.
-/// Dictation, `--transcribe` and `--bench` all go through `write`, so they never drift apart.
-/// The models run off the actor, so it stays free while one works: each `await`
-/// lets other calls in, and whatever a call needs after one is taken before it.
 /// Errors thrown by `Speech` when used before a model is loaded.
 public enum SpeechError: LocalizedError, Equatable, Sendable {
     case modelNotLoaded
@@ -18,6 +13,11 @@ public enum SpeechError: LocalizedError, Equatable, Sendable {
     }
 }
 
+/// Turns recorded audio into the text Oro pastes: the speech model, then the
+/// word spotter when listening for words is on, then the fixes from words.txt.
+/// Dictation, `--transcribe` and `--bench` all go through `write`, so they never drift apart.
+/// The models run off the actor, so it stays free while one works: each `await`
+/// lets other calls in, and whatever a call needs after one is taken before it.
 public actor Speech {
     /// The timed steps of a write.
     public enum Step: Sendable { case model, wordSpotter, wordFixes }

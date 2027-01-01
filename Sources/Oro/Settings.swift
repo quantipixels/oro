@@ -76,8 +76,7 @@ final class Settings: ObservableObject {
         if startAtLogin != enabled { startAtLogin = enabled }
     }
 
-    /// `saving` is false for the command line: its arguments (`-model v2`) read like saved choices,
-    /// so a first launch would look like an earlier user's and keep the wrong hotkey.
+    /// `saving` is false for the command line and temporary instances so resolved defaults are not written to `defaults`.
     init(
         defaults: UserDefaults = .standard,
         saving: Bool = true,

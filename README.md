@@ -90,7 +90,7 @@ It signs with `ORO_SIGN_IDENTITY` if set, else your Apple Development certificat
 ## Code
 
 - [CODING_STANDARDS.md](CODING_STANDARDS.md): what a reviewer checks.
-- To replace the drawn app icon, put a 1024×1024 `AppIcon.png` in `Brand/`.
+- To replace the drawn app icon, create `Brand/` and put a 1024×1024 `AppIcon.png` in it.
 
 ## License
 
