@@ -1,5 +1,4 @@
 import XCTest
-@testable import Oro
 import OroCore
 
 final class WordsTests: XCTestCase {

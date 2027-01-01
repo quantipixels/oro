@@ -224,9 +224,9 @@ final class DictationMachineTests: XCTestCase {
     func testMicrophoneNotAllowed() {
         XCTAssertEqual(send(.keyDown(micAllowed: false)), [])
         let denied = DictationMachine.Event.pressed(toggle: false, micAllowed: false)
-        XCTAssertEqual(send(denied), [.stopWaitingForClick, .flash(.microphoneNotAllowed), .openGeneralSettings])
+        XCTAssertEqual(send(denied), [.stopWaitingForClick, .flash(.microphoneNotAllowed), .openPermissionsSettings])
         _ = send(down)  // permission taken away during the hold delay
-        XCTAssertEqual(send(denied), [.stopWaitingForClick, .closeMicrophone, .drop(1), .flash(.microphoneNotAllowed), .openGeneralSettings])
+        XCTAssertEqual(send(denied), [.stopWaitingForClick, .closeMicrophone, .drop(1), .flash(.microphoneNotAllowed), .openPermissionsSettings])
         XCTAssertFalse(machine.isBusy)
     }
 
@@ -565,7 +565,7 @@ final class DictationMachineTests: XCTestCase {
         dictateWaiting(1)
         XCTAssertEqual(send(.model(.missing)), [.flash(.keptWithoutModel(missing: true))])
         XCTAssertEqual(send(down), [])
-        XCTAssertEqual(send(press), [.openSpeechSettings])
+        XCTAssertEqual(send(press), [.openModelSettings])
         XCTAssertEqual(send(.model(.loading)), [])  // another model chosen, while the notice is up
         XCTAssertEqual(send(.pillFreed), [.showPill(.loading)])
         XCTAssertEqual(send(.model(.ready)), [.showPill(.writing), .transcribe(1)])

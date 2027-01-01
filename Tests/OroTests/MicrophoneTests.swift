@@ -370,7 +370,6 @@ final class MicrophoneTests: XCTestCase {
             let worst = samples[first..<last].map { abs($0 - span.level) }.max()!
             XCTAssertLessThan(worst, 0.004, "span \(index)")
         }
-        print("A1: \(samples.count) samples, expected \(expected)")
     }
 
     private func heardTone(_ hertz: Double, rate: Double, chunks: [Int]) -> [Float] {
@@ -396,7 +395,6 @@ final class MicrophoneTests: XCTestCase {
             XCTAssertEqual(Double(streamed.count), Double(whole.count), accuracy: 1, "\(rate)")
             let worst = zip(streamed, whole).map { abs($0 - $1) }.max()!
             XCTAssertLessThan(worst, 0.001, "\(rate)")
-            print("A2: \(rate) Hz, streamed \(streamed.count), one-shot \(whole.count), worst difference \(worst)")
         }
     }
 
@@ -409,12 +407,6 @@ final class MicrophoneTests: XCTestCase {
         }
         for hertz in [9_000.0, 10_000, 12_000] {
             let new = decibels(heardTone(hertz, rate: 48_000, chunks: Array(repeating: 2048, count: 12)))
-            let converter = AudioConverter()  // as before: each tap buffer converted on its own
-            var old: [Float] = []
-            for index in 0..<12 {
-                old += try converter.resampleBuffer(pcm(48_000, 2048) { tone(hertz, rate: 48_000, at: index * 2048 + $1) })
-            }
-            print("A3: \(Int(hertz)) Hz, old \(decibels(old)) dB, new \(new) dB")
             XCTAssertLessThan(new, -40, "\(hertz)")
         }
     }

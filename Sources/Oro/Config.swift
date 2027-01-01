@@ -78,7 +78,7 @@ enum Config {
         /// The least the tail's timer runs when the main thread was late, for the audio up to the release
         /// to arrive: one buffer of 4800 frames at 48 kHz.
         static let releaseTailFloor: TimeInterval = 0.1
-        /// When the tail ends early. Chosen with `TailReplayTests`: 120 ms of quiet cut words, 150 ms did not.
+        /// When the tail ends early: 120 ms of quiet cut words, 150 ms did not.
         static let tailRule = ReleaseTail.Rule(quiet: 0.15, belowPeak: 35, ceiling: -45)
         /// The longest written text waits for the box it started in to be read.
         static let targetWait: TimeInterval = 0.25
