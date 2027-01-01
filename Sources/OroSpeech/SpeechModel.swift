@@ -4,12 +4,14 @@ import Foundation
 public enum SpeechModel: String, CaseIterable, Identifiable, Sendable {
     case v3, v2
     case cohere2Nano = "cohere-2-nano"
+    case tinyAsr = "tiny-asr"
 
     public var id: String { rawValue }
     var version: AsrModelVersion { self == .v2 ? .v2 : .v3 }
     public var isCohere: Bool { self == .cohere2Nano }
+    public var isTinyAsr: Bool { self == .tinyAsr }
     public var supportsLanguages: Bool { self == .v3 || self == .cohere2Nano }
-    public var supportsWordSpotter: Bool { !isCohere }
+    public var supportsWordSpotter: Bool { self == .v3 || self == .v2 }
     public var title: String { "\(name) · \(detail)" }
 
     public var name: String {
@@ -17,6 +19,7 @@ public enum SpeechModel: String, CaseIterable, Identifiable, Sendable {
         case .v3: return "Parakeet v3"
         case .v2: return "Parakeet v2"
         case .cohere2Nano: return "Cohere Transcribe 2.0 Nano"
+        case .tinyAsr: return "TinyASR"
         }
     }
 
@@ -25,6 +28,7 @@ public enum SpeechModel: String, CaseIterable, Identifiable, Sendable {
         case .v3: return "25 languages · 461 MB"
         case .v2: return "English only, a little more accurate · 443 MB"
         case .cohere2Nano: return "14 languages, drops fillers · 435 MB"
+        case .tinyAsr: return "English · 39 MB, built-in"
         }
     }
 
@@ -34,6 +38,10 @@ public enum SpeechModel: String, CaseIterable, Identifiable, Sendable {
             return AsrModels.defaultCacheDirectory(for: version)
         case .cohere2Nano:
             return MLModelConfigurationUtils.defaultModelsDirectory(for: CohereAsrConfig.Model.transcribe2Nano.repo)
+        case .tinyAsr:
+            return (try? TinyASR.resolve().directory)
+                ?? TinyASR.defaultBundleDirectory()
+                ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/\(TinyASR.bundleSubdirectory)", isDirectory: true)
         }
     }
 
@@ -43,6 +51,8 @@ public enum SpeechModel: String, CaseIterable, Identifiable, Sendable {
             return AsrModels.modelsExist(at: cacheDirectory, version: version)
         case .cohere2Nano:
             return Self.cohereModelsExist(in: cacheDirectory)
+        case .tinyAsr:
+            return TinyASR.isAvailable()
         }
     }
 
@@ -69,15 +79,25 @@ public enum SpeechModel: String, CaseIterable, Identifiable, Sendable {
         .sorted { $0.name < $1.name }
 
     public var selectableLanguages: [SpokenLanguage] {
-        isCohere ? Self.cohereSupportedLanguages : SpokenLanguage.all.sorted { $0.name < $1.name }
+        switch self {
+        case .v3, .v2: return SpokenLanguage.all.sorted { $0.name < $1.name }
+        case .cohere2Nano: return Self.cohereSupportedLanguages
+        case .tinyAsr: return []
+        }
     }
 
     /// Languages that apply to this model (for menu title and selection state).
     public func activeLanguages(from languages: [SpokenLanguage]) -> [SpokenLanguage] {
-        guard isCohere else { return languages }
-        guard languages.count == 1, let only = languages.first,
-              CohereAsrConfig.Language(rawValue: only.rawValue) != nil else { return [] }
-        return [only]
+        switch self {
+        case .v3, .v2:
+            return languages
+        case .cohere2Nano:
+            guard languages.count == 1, let only = languages.first,
+                  CohereAsrConfig.Language(rawValue: only.rawValue) != nil else { return [] }
+            return [only]
+        case .tinyAsr:
+            return []
+        }
     }
 
     /// `progress` hears how much is done, from 0 to 1.
@@ -96,10 +116,12 @@ public enum SpeechModel: String, CaseIterable, Identifiable, Sendable {
                     { report(min(1, $0.fractionCompleted * 2)) }
                 }
             )
+        case .tinyAsr:
+            throw TinyASRError.notDownloadable
         }
     }
 
-    func loadBackend() async throws -> Backend {
+    func loadBackend(tinyAsrDirectory: URL? = nil, tinyAsrQueueLabel: String = "OroSpeech.tinyAsr") async throws -> Backend {
         switch self {
         case .v3, .v2:
             let manager = AsrManager(config: .default)
@@ -112,6 +134,10 @@ public enum SpeechModel: String, CaseIterable, Identifiable, Sendable {
                 model: .transcribe2Nano, wordTimestamps: false
             )
             return .cohere(CoherePipeline(), models)
+        case .tinyAsr:
+            let files = try TinyASR.resolve(override: tinyAsrDirectory)
+            let engine = try TinyASREngine(modelURL: files.model, vadURL: files.vad, queueLabel: tinyAsrQueueLabel)
+            return .tinyAsr(engine)
         }
     }
 }

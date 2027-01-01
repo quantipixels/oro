@@ -20,10 +20,40 @@ final class SpeechModelTests: XCTestCase {
         XCTAssertTrue(SpeechModel.v2.supportsWordSpotter)
 
         XCTAssertTrue(SpeechModel.cohere2Nano.isCohere)
+        XCTAssertFalse(SpeechModel.cohere2Nano.isTinyAsr)
         XCTAssertTrue(SpeechModel.cohere2Nano.supportsLanguages)
         XCTAssertFalse(SpeechModel.cohere2Nano.supportsWordSpotter)
         XCTAssertEqual(SpeechModel.cohere2Nano.rawValue, "cohere-2-nano")
         XCTAssertTrue(SpeechModel.cohere2Nano.name.contains("Cohere"))
+
+        XCTAssertFalse(SpeechModel.tinyAsr.isCohere)
+        XCTAssertTrue(SpeechModel.tinyAsr.isTinyAsr)
+        XCTAssertFalse(SpeechModel.tinyAsr.supportsLanguages)
+        XCTAssertFalse(SpeechModel.tinyAsr.supportsWordSpotter)
+        XCTAssertEqual(SpeechModel.tinyAsr.rawValue, "tiny-asr")
+        XCTAssertEqual(SpeechModel.tinyAsr.name, "TinyASR")
+        XCTAssertEqual(SpeechModel.tinyAsr.selectableLanguages, [])
+        XCTAssertEqual(SpeechModel.tinyAsr.activeLanguages(from: [.english, .french]), [])
+    }
+
+    func testDefaultModelRemainsParakeetV3InSliceA() {
+        let suiteName = "oro-test-default-model"
+        UserDefaults.standard.removePersistentDomain(forName: suiteName)
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+        let settings = Settings(defaults: defaults, saving: false)
+        XCTAssertEqual(settings.model, .v3)
+    }
+
+    func testTinyAsrDownloadThrowsNotDownloadable() async {
+        do {
+            try await SpeechModel.tinyAsr.download()
+            XCTFail("expected TinyASR download to throw")
+        } catch let error as TinyASRError {
+            XCTAssertEqual(error, .notDownloadable)
+        } catch {
+            XCTFail("unexpected error: \(error)")
+        }
     }
 
     func testCohereLanguageMapping() {

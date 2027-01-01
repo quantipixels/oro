@@ -39,4 +39,15 @@ struct Backend: Sendable {
             _ = try? await pipeline.transcribe(audio: silence, models: models, language: .english, transcriptMode: .clean)
         }
     }
+
+    static func tinyAsr(_ engine: TinyASREngine) -> Backend {
+        Backend(spots: false) { audio, _, _, mark in
+            mark(.model, true)
+            defer { mark(.model, false) }
+            return try await engine.transcribe(audio, language: "en", beam: 0, retryGreedyOnEmpty: true)
+        } warmUp: { silence in
+            guard !silence.isEmpty else { return }
+            _ = try? await engine.transcribe(silence, language: "en", beam: 1, retryGreedyOnEmpty: false)
+        }
+    }
 }

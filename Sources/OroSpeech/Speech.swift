@@ -30,10 +30,11 @@ public actor Speech {
     private let buildSpotter: Build
 
     /// `listening` is whether to listen for the user's words; the silences are in samples.
-    public init(words: URL, listening: Bool, endSilence: Int, warmUpSilence: Int,
+    public init(words: URL, tinyAsr: URL? = nil, tinyAsrQueueLabel: String = "OroSpeech.tinyAsr",
+                listening: Bool, endSilence: Int, warmUpSilence: Int,
                 log: @escaping @Sendable (String) -> Void) {
         self.init(words: words, listening: listening, endSilence: endSilence, warmUpSilence: warmUpSilence,
-                  log: log, load: { try await $0.loadBackend() })
+                  log: log, load: { try await $0.loadBackend(tinyAsrDirectory: tinyAsr, tinyAsrQueueLabel: tinyAsrQueueLabel) })
     }
 
     init(words: URL, listening: Bool, endSilence: Int = 0, warmUpSilence: Int = 0,

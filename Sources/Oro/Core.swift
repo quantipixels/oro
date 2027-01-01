@@ -6,7 +6,10 @@ import OroSpeech
 
 extension Speech {
     init(listening: Bool) {
-        self.init(words: Config.Paths.words, listening: listening,
+        self.init(words: Config.Paths.words,
+                  tinyAsr: Config.Paths.tinyAsr,
+                  tinyAsrQueueLabel: Config.Queue.tinyAsr,
+                  listening: listening,
                   endSilence: Int(Config.Recording.endSilence * Double(sampleRate)),
                   warmUpSilence: Int(Config.Warmup.silence * Double(sampleRate))) { log($0) }
     }
