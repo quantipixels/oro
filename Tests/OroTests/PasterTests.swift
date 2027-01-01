@@ -41,35 +41,6 @@ final class PasterTests: XCTestCase {
         XCTAssertEqual(Paster.refusal(of: nil, for: target), "Focus moved")
     }
 
-    private struct Harness {
-        let clock = TestClock()
-        let board = NSPasteboard.withUniqueName()
-        var deps: Paster.Deps
-        var posted: [CGEvent] = []
-        var menuCalled = 0
-        var insertCalled = 0
-        var restored = 0
-        var copied: [String] = []
-        var snapshotCount = 0
-
-        init() {
-            var d = Paster.Deps()
-            let clock = self.clock
-            d.now = { clock.now }
-            d.after = { clock.after($0, $1) }
-            d.readOffMain = { work, done in done(work()) }
-            d.axTrusted = { true }
-            d.postEventAccess = { true }
-            d.isSecureInput = { false }
-            d.hasKeyWindow = { false }
-            d.frontmostPid = { 42 }
-            d.ownPid = 1
-            d.heldModifiers = { [] }
-            d.keyLookup = { 9 }
-            self.deps = d
-        }
-    }
-
     private func runDeliver(_ text: String, target: Focus?, targetPid: pid_t? = 42,
                             configure: (inout Paster.Deps, TestClock, NSPasteboard) -> Void)
         -> (outcome: PasteOutcome?, clock: TestClock, board: NSPasteboard) {
@@ -81,7 +52,6 @@ final class PasterTests: XCTestCase {
         deps.now = { clock.now }
         deps.after = { clock.after($0, $1) }
         deps.readOffMain = { work, done in done(work()) }
-        deps.clipboardBoard = { board }
         deps.changeCount = { board.changeCount }
         deps.copyTransient = { copyTransientToClipboard($0, to: board) }
         deps.saveClipboard = { SavedClipboard(board) }
@@ -101,7 +71,8 @@ final class PasterTests: XCTestCase {
         deps.readCharCount = { _ in nil }
         deps.readSelectedTextLength = { _ in nil }
         deps.postEvent = { _ in }
-        deps.menuPaste = { _ in false }
+        deps.findMenuPaste = { _ in nil }
+        deps.pressMenuItem = { _ in .rejected }
         configure(&deps, clock, board)
 
         let paster = Paster(deps: deps)
@@ -138,13 +109,13 @@ final class PasterTests: XCTestCase {
             deps.isSecureInput = { true }
             deps.insertText = { _, _ in insertCount += 1; return .inserted }
             deps.postEvent = { _ in postCount += 1 }
-            deps.menuPaste = { _ in menuCount += 1; return true }
+            deps.pressMenuItem = { _ in menuCount += 1; return .pressed }
         }
         defer { result.board.releaseGlobally() }
         XCTAssertEqual(insertCount, 0)
         XCTAssertEqual(postCount, 0)
         XCTAssertEqual(menuCount, 0)
-        XCTAssertEqual(result.outcome, .kept(Paster.secureInputMessage))
+        XCTAssertEqual(result.outcome, .kept("\(Paster.secureInputMessage) · text is on the clipboard"))
         XCTAssertEqual(result.board.string(forType: .string), "hello")
     }
 
@@ -254,7 +225,8 @@ final class PasterTests: XCTestCase {
         let result = runDeliver("hi", target: target) { deps, _, _ in
             deps.postEventAccess = { false }
             deps.postEvent = { _ in postCount += 1 }
-            deps.menuPaste = { _ in menuCount += 1; return true }
+            deps.findMenuPaste = { _ in AXUIElementCreateApplication(42) }
+            deps.pressMenuItem = { _ in menuCount += 1; return .pressed }
             deps.readCaret = { _ in
                 caretReads += 1
                 return caretReads == 1 ? 0 : 2
@@ -274,7 +246,8 @@ final class PasterTests: XCTestCase {
         let result = runDeliver("hi", target: target) { deps, _, _ in
             deps.postEventAccess = { false }
             deps.insertText = { _, _ in .inserted }
-            deps.menuPaste = { _ in menuCount += 1; return true }
+            deps.findMenuPaste = { _ in AXUIElementCreateApplication(42) }
+            deps.pressMenuItem = { _ in menuCount += 1; return .pressed }
             deps.readCaret = { _ in
                 caretReads += 1
                 return caretReads == 1 ? 0 : 2
@@ -285,19 +258,25 @@ final class PasterTests: XCTestCase {
         XCTAssertEqual(result.outcome, .pasted)
     }
 
-    // Verify .maskSecondaryFn wait is capped at 150 ms.
+    // Verify .maskSecondaryFn wait is capped at 150 ms and paste still posts.
     func testFnModifierWaitIsCappedAt150ms() {
         var startTime: TimeInterval = 0
         var endTime: TimeInterval = 0
+        var postedCount = 0
         let target = box(editable: true, secure: .no, native: false)
         let result = runDeliver("hi", target: target) { deps, clock, _ in
             startTime = clock.now
             deps.heldModifiers = { .maskSecondaryFn }
-            deps.postEvent = { _ in endTime = clock.now }
+            deps.postEvent = { _ in
+                postedCount += 1
+                endTime = clock.now
+            }
         }
         defer { result.board.releaseGlobally() }
-        // 150 ms fn cap + 25 ms post-copy delay = ~175 ms (well below the 1000 ms cap for other modifiers)
+        // 150 ms fn cap + 25 ms post-copy delay + key cadence = ~195 ms (well below the 1000 ms cap for other modifiers)
         let elapsed = endTime - startTime
+        XCTAssertEqual(postedCount, 4, "paste events must actually post after fn cap")
+        XCTAssertGreaterThanOrEqual(elapsed, 0.14, "fn wait should not complete early, got \(elapsed)s")
         XCTAssertLessThan(elapsed, 0.3, "fn wait should be capped at 150 ms, got \(elapsed)s")
     }
 
@@ -334,5 +313,127 @@ final class PasterTests: XCTestCase {
         }
         // Unchecked paste must NOT restore clipboard.
         XCTAssertEqual(result.board.string(forType: .string), "hello")
+    }
+
+    // P1: Flipping OS guard during AX menu walk must skip AXPress.
+    func testGuardFlippedDuringMenuWalkSkipsAXPress() {
+        var frontmost: pid_t = 42
+        var pressCount = 0
+        let target = box(editable: true, secure: .no, native: false)
+        let result = runDeliver("hello", target: target) { deps, _, _ in
+            deps.postEventAccess = { false }
+            deps.frontmostPid = { frontmost }
+            deps.findMenuPaste = { _ in
+                frontmost = 99  // user switched apps during menu walk
+                return AXUIElementCreateApplication(42)
+            }
+            deps.pressMenuItem = { _ in
+                pressCount += 1
+                return .pressed
+            }
+        }
+        defer { result.board.releaseGlobally() }
+        XCTAssertEqual(pressCount, 0, "must NOT press menu item after guard flips")
+        if case .kept(let msg) = result.outcome {
+            XCTAssertTrue(msg.hasPrefix("Focus moved"), msg)
+        } else {
+            XCTFail("expected Focus moved, got \(String(describing: result.outcome))")
+        }
+    }
+
+    // P2-1: hasKeyWindow must never be called inside readOffMain.
+    func testHasKeyWindowIsNotCalledInsideReadOffMain() {
+        var inOffMain = false
+        var calledOffMain = false
+        var caretReads = 0
+        let target = box(editable: true, secure: .no, native: true)
+        let result = runDeliver("hi", target: target) { deps, _, _ in
+            deps.readOffMain = { work, done in
+                inOffMain = true
+                let val = work()
+                inOffMain = false
+                done(val)
+            }
+            deps.hasKeyWindow = {
+                if inOffMain { calledOffMain = true }
+                return false
+            }
+            deps.insertText = { _, _ in .inserted }
+            deps.readCaret = { _ in
+                caretReads += 1
+                return caretReads == 1 ? 0 : 2
+            }
+        }
+        defer { result.board.releaseGlobally() }
+        XCTAssertFalse(calledOffMain, "NSApp.keyWindow must never be read off the main thread")
+        XCTAssertEqual(result.outcome, .pasted)
+    }
+
+    // P2-2: Menu AXPress returning .unknown (e.g. .cannotComplete timeout) reports unchecked Sent.
+    func testMenuPressUnknownReportsSentUnchecked() {
+        var pressCount = 0
+        let target = box(editable: true, secure: .no, native: false)
+        let result = runDeliver("hi", target: target) { deps, _, _ in
+            deps.postEventAccess = { false }
+            deps.findMenuPaste = { _ in AXUIElementCreateApplication(42) }
+            deps.pressMenuItem = { _ in pressCount += 1; return .unknown }
+            deps.readCaret = { _ in 0 }
+        }
+        defer { result.board.releaseGlobally() }
+        XCTAssertEqual(pressCount, 1)
+        XCTAssertEqual(result.outcome, .sent("Sent · also on the clipboard"))
+        XCTAssertEqual(result.board.string(forType: .string), "hi")
+    }
+
+    // Case 1b + P3: Secure Input turning on between cmdDown and vDown sends cmdUp, skips vDown, and reports place().
+    func testSecureInputTurningOnBetweenCmdDownAndVDownSendsCmdUp() {
+        var secure = false
+        var posted: [(key: CGKeyCode, down: Bool, flags: CGEventFlags)] = []
+        let target = box(editable: true, secure: .no, native: false)
+        let result = runDeliver("hello", target: target) { deps, _, board in
+            deps.isSecureInput = { secure }
+            deps.readCaret = { _ in 0 }
+            deps.postEvent = { event in
+                let key = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+                let down = key == Paster.commandVirtualKey ? event.flags.contains(.maskCommand) : event.type == .keyDown
+                posted.append((key, down, event.flags))
+                if key == Paster.commandVirtualKey && down {
+                    secure = true
+                    // Simulate user copying something else before refusal message is formatted.
+                    board.clearContents()
+                    board.setString("newer-user-copy", forType: .string)
+                }
+            }
+        }
+        defer { result.board.releaseGlobally() }
+        XCTAssertEqual(posted.count, 2, "must post cmdDown then cmdUp only")
+        XCTAssertEqual(posted[0].key, Paster.commandVirtualKey)
+        XCTAssertTrue(posted[0].down)
+        XCTAssertEqual(posted[1].key, Paster.commandVirtualKey)
+        XCTAssertFalse(posted[1].down)
+        XCTAssertFalse(posted[1].flags.contains(.maskCommand))
+        XCTAssertEqual(result.outcome, .kept("\(Paster.secureInputMessage) · text is in History"))
+    }
+
+    // Case 7: Unmoved cursor leaves clipboard unrestored (restore not called).
+    func testUnmovedCursorDoesNotRestoreClipboard() {
+        var restoreCalls = 0
+        let target = box(editable: true, secure: .no, native: false)
+        let result = runDeliver("hello", target: target) { deps, _, _ in
+            deps.readCaret = { _ in 0 }  // never moves
+            deps.restoreClipboard = { _, _ in restoreCalls += 1 }
+        }
+        defer { result.board.releaseGlobally() }
+        XCTAssertEqual(restoreCalls, 0, "must not restore clipboard when cursor did not move")
+        XCTAssertEqual(result.outcome, .kept("Paste didn't land · text is on the clipboard"))
+        XCTAssertEqual(result.board.string(forType: .string), "hello")
+    }
+
+    // UCKeyTranslate virtual key lookup for 'v' returns a valid keycode deterministically.
+    func testVirtualKeyForVReturnsValidKeyCode() {
+        let first = Paster.virtualKeyForV()
+        let second = Paster.virtualKeyForV()
+        XCTAssertLessThan(first, 128)
+        XCTAssertEqual(first, second)
     }
 }

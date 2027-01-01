@@ -14,17 +14,17 @@ final class Paster {
     static let leftCommandDeviceMask: UInt64 = 0x000008
     static let commandVirtualKey: CGKeyCode = 0x37
     static let commandFlags = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | leftCommandDeviceMask)
-    static let secureInputMessage = "Secure Input active · text is on the clipboard"
+    static let secureInputMessage = "Secure Input active"
 
     /// Injectable system seams so every branch can be tested deterministically without live system APIs.
     struct Deps {
-        var clipboardBoard: () -> NSPasteboard = { .general }
         var copyTransient: (String) -> Void = { copyTransientToClipboard($0) }
         var saveClipboard: () -> SavedClipboard? = { SavedClipboard(.general) }
         var restoreClipboard: (SavedClipboard, Int) -> Void = { $0.restore(to: .general, ifStill: $1) }
         var changeCount: () -> Int = { NSPasteboard.general.changeCount }
         var postEvent: (CGEvent) -> Void = { $0.post(tap: .cgSessionEventTap) }
-        var menuPaste: (Focus) -> Bool = { $0.pasteViaMenuBar() }
+        var findMenuPaste: (Focus) -> AXUIElement? = { $0.findPasteMenuItem() }
+        var pressMenuItem: (AXUIElement) -> Focus.MenuPressResult = { Focus.pressMenuItem($0) }
         var keyLookup: () -> CGKeyCode = { Paster.virtualKeyForV() }
         var heldModifiers: () -> CGEventFlags = { CGEventSource.flagsState(.hidSystemState) }
         var frontmostPid: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
@@ -146,15 +146,9 @@ final class Paster {
             log("paste \(outcome) pastePath=\(pastePath) secureInput=\(secIn) postEventAccess=\(postAccess) focusError=\(focusError) sameRefusalReason=\(sameRefusalReason) caret=\(caretLog)")
         }
         let keep = { (message: String) in
-            let msg: String
-            if message == Self.secureInputMessage {
-                msg = Self.secureInputMessage
-                if ours == nil { self.deps.copyTransient(text); ours = self.deps.changeCount() }
-            } else {
-                let loc = place()
-                if ours == nil { self.deps.copyTransient(text); ours = self.deps.changeCount() }
-                msg = "\(message) · text is \(loc)"
-            }
+            let loc = place()
+            if ours == nil { self.deps.copyTransient(text); ours = self.deps.changeCount() }
+            let msg = "\(message) · text is \(loc)"
             logResult("kept(\(message))")
             ended()
             done(.kept(msg))
@@ -256,6 +250,8 @@ final class Paster {
             }
 
             let isNativeCandidate = target.native && target.secure == .no && !target.isFallback
+            // Capture NSApp.keyWindow on the main thread; never read AppKit state inside readOffMain.
+            let hadKeyWindow = self.deps.hasKeyWindow()
             let deps = self.deps
             deps.readOffMain({ () -> Any in
                 let live = deps.currentFocus()
@@ -280,9 +276,9 @@ final class Paster {
 
                 var insertOutcome: Focus.InsertResult = .rejected
                 if isNativeCandidate && beforeCaret != nil {
-                    // Final guard check before direct AX insert.
+                    // Final guard check before direct AX insert (using main-thread snapshot for key window).
                     if deps.isSecureInput() { return Recheck(refused: Self.secureInputMessage, sameReason: "secure_input") }
-                    if deps.hasKeyWindow() { return Recheck(refused: "Focus moved", sameReason: "key_window") }
+                    if hadKeyWindow { return Recheck(refused: "Focus moved", sameReason: "key_window") }
                     if deps.frontmostPid() != pinnedPid { return Recheck(refused: "Focus moved", sameReason: "frontmost_mismatch") }
                     insertOutcome = deps.insertText(now, text)
                 }
@@ -329,12 +325,10 @@ final class Paster {
                     confirmMode = .unchecked
                 }
 
-                // If fallback had both window and title unreadable, OS guards must pass before unchecked "Sent".
-                if box.hasUnreadableWindowAndTitle {
-                    if let reason = self.osGuardRefusal(targetPid: pinnedPid) {
-                        pastePath = "fallback_guard_failed"
-                        return keep(reason)
-                    }
+                // Recheck OS guards (including main-thread key window) after off-main AX recheck.
+                if let reason = self.osGuardRefusal(targetPid: pinnedPid) {
+                    pastePath = box.hasUnreadableWindowAndTitle ? "fallback_guard_failed" : "guard_after_recheck"
+                    return keep(reason)
                 }
 
                 // Choose AXMenuBar "⌘V" instead of CGEvent ⌘V ONLY when CGPreflightPostEventAccess() == false.
@@ -415,6 +409,8 @@ final class Paster {
         }
     }
 
+    private struct MenuItemBox { let item: AXUIElement? }
+
     private func sendViaMenuBar(_ text: String, to target: Focus, targetPid: pid_t, confirmMode: ConfirmMode,
                                 earlySnapshot: SavedClipboard?, stages: Stages,
                                 keep: @escaping (String) -> Void, pasted: @escaping () -> Void,
@@ -431,11 +427,21 @@ final class Paster {
             guard let self else { return }
             if let reason = self.osGuardRefusal(targetPid: targetPid) { return keep(reason) }
             let deps = self.deps
-            deps.readOffMain({ deps.menuPaste(target) }) { [weak self] raw in
+            deps.readOffMain({ MenuItemBox(item: deps.findMenuPaste(target)) }) { [weak self] raw in
                 guard let self else { return }
-                guard (raw as? Bool) == true else { return keep("Couldn't paste via menu") }
-                self.finishConfirmation(text, target: target, confirmMode: confirmMode, previous: previous,
-                                        ours: ours, stages: stages, keep: keep, pasted: pasted, sent: sent, caretLog: caretLog)
+                let found = raw as! MenuItemBox
+                guard let item = found.item else { return keep("Couldn't paste via menu") }
+                // Recheck OS guards on the main thread right before AXPress.
+                if let reason = self.osGuardRefusal(targetPid: targetPid) { return keep(reason) }
+                switch self.deps.pressMenuItem(item) {
+                case .pressed:
+                    self.finishConfirmation(text, target: target, confirmMode: confirmMode, previous: previous,
+                                            ours: ours, stages: stages, keep: keep, pasted: pasted, sent: sent, caretLog: caretLog)
+                case .unknown:
+                    sent()
+                case .rejected:
+                    keep("Couldn't paste via menu")
+                }
             }
         }
     }

@@ -555,7 +555,7 @@ final class Oro: NSObject, NSApplicationDelegate {
             stages.end(.targetRead)
             guard let self, let take = takes[id] else { return }
             // Reject any read from a different PID than the one pinned at keyDown.
-            let accepted = found.flatMap { box in pinnedPid == nil || box.app == pinnedPid ? box : nil }
+            let accepted = Focus.acceptTarget(found, pinnedPid: pinnedPid)
             // A second read that finds nothing keeps what the first one saw.
             if take.target?.editable != true { take.target = accepted ?? take.target }
             send(.targetRead(id, editable: accepted?.editable == true))

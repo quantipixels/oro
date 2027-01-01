@@ -16,6 +16,13 @@ struct Focus {
         case timeout
     }
 
+    /// Outcome of attempting `AXPress` on Edit -> Paste (`⌘V`).
+    enum MenuPressResult: Equatable {
+        case pressed
+        case rejected
+        case unknown
+    }
+
     private let element: AXUIElement
     let app: pid_t
     /// An enabled text field, text area, combo box, or anything whose cursor can be moved. Anything else gets the text on the clipboard.
@@ -208,17 +215,22 @@ struct Focus {
                      focusError: focusError)
     }
 
-    /// Triggers Edit -> Paste (`⌘V`) via the app's AXMenuBar when `CGPreflightPostEventAccess() == false`.
-    func pasteViaMenuBar(ask: Ask = .app) -> Bool {
-        let appElement = AXUIElementCreateApplication(app)
-        AXUIElementSetMessagingTimeout(appElement, Self.messagingTimeout)
-        guard let menuBar = Self.element(ask.one(appElement, kAXMenuBarAttribute).value) else { return false }
-        return Self.pressPasteMenuItem(in: menuBar, ask: ask, depth: 0)
+    /// Rejects a target read from a different PID than the one pinned at key-down.
+    static func acceptTarget(_ found: Focus?, pinnedPid: pid_t?) -> Focus? {
+        found.flatMap { box in pinnedPid == nil || box.app == pinnedPid ? box : nil }
     }
 
-    private static func pressPasteMenuItem(in node: AXUIElement, ask: Ask, depth: Int) -> Bool {
-        guard depth < 4 else { return false }
-        guard let children = ask.one(node, kAXChildrenAttribute).value as? [AnyObject] else { return false }
+    /// Finds the first enabled Edit -> Paste (`⌘V`) menu item via the app's AXMenuBar without pressing it.
+    func findPasteMenuItem(ask: Ask = .app) -> AXUIElement? {
+        let appElement = AXUIElementCreateApplication(app)
+        AXUIElementSetMessagingTimeout(appElement, Self.messagingTimeout)
+        guard let menuBar = Self.element(ask.one(appElement, kAXMenuBarAttribute).value) else { return nil }
+        return Self.findPasteMenuItem(in: menuBar, ask: ask, depth: 0)
+    }
+
+    private static func findPasteMenuItem(in node: AXUIElement, ask: Ask, depth: Int) -> AXUIElement? {
+        guard depth < 4 else { return nil }
+        guard let children = ask.one(node, kAXChildrenAttribute).value as? [AnyObject] else { return nil }
         for raw in children.prefix(80) {
             guard let child = Self.element(raw as CFTypeRef) else { continue }
             AXUIElementSetMessagingTimeout(child, messagingTimeout)
@@ -229,13 +241,25 @@ struct Focus {
                 let cmdMods = vals["AXMenuItemCmdModifiers"] as? Int
                 let enabled = vals[kAXEnabledAttribute] as? Bool ?? true
                 if cmdChar == "V", cmdMods == 0, enabled {
-                    return AXUIElementPerformAction(child, kAXPressAction as CFString) == .success
+                    return child
                 }
             } else if role == (kAXMenuBarItemRole as String) || role == (kAXMenuRole as String) {
-                if pressPasteMenuItem(in: child, ask: ask, depth: depth + 1) { return true }
+                if let found = findPasteMenuItem(in: child, ask: ask, depth: depth + 1) { return found }
             }
         }
-        return false
+        return nil
+    }
+
+    /// Presses a located Edit -> Paste menu item, returning a three-state outcome.
+    /// Maps `.cannotComplete` (e.g. IPC timeout) to `.unknown` so callers don't report a hard failure.
+    static func pressMenuItem(_ item: AXUIElement, perform: (AXUIElement) -> AXError = {
+        AXUIElementPerformAction($0, kAXPressAction as CFString)
+    }) -> MenuPressResult {
+        switch perform(item) {
+        case .success: return .pressed
+        case .cannotComplete: return .unknown
+        default: return .rejected
+        }
     }
 
     /// Accessibility calls wait on the other app, so they run here, one at a time, never on the main thread.

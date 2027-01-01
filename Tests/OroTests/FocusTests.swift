@@ -245,4 +245,70 @@ final class FocusTests: XCTestCase {
                             place: nil, window: winA, title: "Chat", isFallback: true)
         XCTAssertTrue(fbMatch.same(as: boxA))
     }
+
+    // Case 2: App switch during transcription (main.swift PID rejection helper).
+    func testAcceptTargetRejectsDifferentPid() {
+        let box = Focus(element: field, app: 42, editable: true, secure: .no, native: true,
+                        place: nil, window: nil, title: nil)
+        XCTAssertNotNil(Focus.acceptTarget(box, pinnedPid: 42))
+        XCTAssertNotNil(Focus.acceptTarget(box, pinnedPid: nil))
+        XCTAssertNil(Focus.acceptTarget(box, pinnedPid: 99))
+        XCTAssertNil(Focus.acceptTarget(nil, pinnedPid: 42))
+    }
+
+    // Case 4: Fallback same(as:) when window and title are unreadable in BOTH reads.
+    func testFallbackSameWhenWindowAndTitleUnreadableInBothReads() {
+        let elA = AXUIElementCreateApplication(92_001)
+        let elB = AXUIElementCreateApplication(92_002)
+        let fb1 = Focus(element: elA, app: 7, editable: false, secure: .unknown, native: false,
+                        place: nil, window: nil, title: nil, isFallback: true)
+        let fb2 = Focus(element: elB, app: 7, editable: false, secure: .unknown, native: false,
+                        place: nil, window: nil, title: nil, isFallback: true)
+        XCTAssertTrue(fb1.hasUnreadableWindowAndTitle)
+        XCTAssertTrue(fb2.hasUnreadableWindowAndTitle)
+        XCTAssertNil(fb1.sameReason(as: fb2))
+        XCTAssertTrue(fb1.same(as: fb2))
+    }
+
+    // verifyForPaste re-checks security, window, and title (including failure -> .unknown).
+    func testVerifyForPasteReChecksSecurityWindowAndTitle() {
+        textField(in: window)
+        set(window, kAXWindowRole)
+        fake.attributes[window]?[kAXTitleAttribute] = "Note" as CFString
+        let initial = read()
+        XCTAssertEqual(initial.secure, .no)
+
+        // Still safe.
+        let safe = initial.verifyForPaste(ask: fake.ask)
+        XCTAssertEqual(safe.secure, .no)
+        XCTAssertEqual(safe.title, "Note")
+
+        // Became a password field.
+        fake.attributes[field]?[kAXSubroleAttribute] = kAXSecureTextFieldSubrole as CFString
+        let secured = initial.verifyForPaste(ask: fake.ask)
+        XCTAssertEqual(secured.secure, .yes)
+
+        // Security read fails with cannotComplete -> .unknown with focusError.
+        fake.attributes[field]?.removeValue(forKey: kAXSubroleAttribute)
+        var err = AXError.cannotComplete
+        fake.missing = AXValueCreate(.axError, &err)!
+        let failed = initial.verifyForPaste(ask: fake.ask)
+        XCTAssertEqual(failed.secure, .unknown)
+        XCTAssertEqual(failed.focusError, .cannotComplete)
+
+        // Fallback stays .unknown.
+        let fb = Focus(element: field, app: 7, editable: false, secure: .unknown, native: false,
+                       place: nil, window: window, title: "Old", isFallback: true)
+        fake.attributes[field]?[kAXFocusedWindowAttribute] = window
+        let verifiedFb = fb.verifyForPaste(ask: fake.ask)
+        XCTAssertEqual(verifiedFb.secure, .unknown)
+        XCTAssertTrue(verifiedFb.isFallback)
+    }
+
+    // P2-2: Three-state menu AXPress outcome.
+    func testPressMenuItemThreeStateOutcome() {
+        XCTAssertEqual(Focus.pressMenuItem(field) { _ in .success }, .pressed)
+        XCTAssertEqual(Focus.pressMenuItem(field) { _ in .cannotComplete }, .unknown)
+        XCTAssertEqual(Focus.pressMenuItem(field) { _ in .failure }, .rejected)
+    }
 }

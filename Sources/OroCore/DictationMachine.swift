@@ -347,8 +347,17 @@ public struct DictationMachine: Sendable {
             return [.retryTarget(id)]
 
         case let .targetRetryDue(id):
-            let stillActive = listening == id || writing.contains { $0.id == id && !$0.cancelled && $0.text == nil }
-            guard reading[id] == .retryDue, stillActive else { return [] }
+            guard reading[id] == .retryDue else { return [] }
+            let stillActive = listening == id || writing.contains { $0.id == id && !$0.cancelled }
+            guard stillActive else {
+                reading[id] = nil
+                return []
+            }
+            // If transcription already finished while waiting to retry, clear reading so deliver() fires now.
+            if writing.contains(where: { $0.id == id && !$0.cancelled && $0.text != nil }) {
+                reading[id] = nil
+                return []
+            }
             reading[id] = .again
             return [.readTarget(id)]
 

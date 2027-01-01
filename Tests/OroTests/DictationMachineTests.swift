@@ -366,6 +366,15 @@ final class DictationMachineTests: XCTestCase {
         XCTAssertEqual(send(.targetRead(1, editable: true)).first, .paste(1, "hi"))
     }
 
+    func testChromiumRetryWhenTranscriptionFinishesFirstDeliversImmediately() {
+        _ = send(press)
+        XCTAssertEqual(send(.targetRead(1, editable: false)), [.retryTarget(1)])
+        _ = send(release)
+        close(1)
+        XCTAssertEqual(send(.transcribed(1, .text("hi"))), [.awaitTarget(1)])
+        XCTAssertEqual(send(.targetRetryDue(1)), [.paste(1, "hi"), .remember("hi"), .drop(1)])
+    }
+
     // MARK: Older takes and the pill
 
     /// Take 1 is being written and take 2 is listening, or also being written.
