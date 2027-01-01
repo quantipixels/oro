@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 struct SavedClipboard {
     /// One entry per item, holding its types and their data in order. Empty when there is nothing to give back.
     private var items: Items = []
+    /// Clipboard `changeCount` when this snapshot settled, used to detect user copies before `clearContents()`.
+    let snapshotChangeCount: Int
 
     /// Reading can make the app that copied render its data on the spot. `budget` is checked before
     /// each read, so no read starts once it is spent, but a read under way can't be interrupted.
@@ -16,9 +18,17 @@ struct SavedClipboard {
         for _ in 0..<Config.Clipboard.tries {
             let before = board.changeCount
             items = Self.contents(of: board, until: end)
-            if board.changeCount == before { return }
+            if board.changeCount == before {
+                snapshotChangeCount = before
+                return
+            }
         }
         return nil
+    }
+
+    /// True when the pasteboard has not changed since this snapshot was taken.
+    func matches(_ board: NSPasteboard) -> Bool {
+        board.changeCount == snapshotChangeCount
     }
 
     private typealias Items = [[(type: NSPasteboard.PasteboardType, data: Data)]]

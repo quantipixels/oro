@@ -2,16 +2,18 @@ import XCTest
 @testable import Oro
 
 final class PermissionsTests: XCTestCase {
-    func testStateFollowsTheTwoSignals() {
-        XCTAssertEqual(AccessibilityState.of(trusted: true, hotkeyRunning: true), .working)
-        XCTAssertEqual(AccessibilityState.of(trusted: true, hotkeyRunning: false), .allowedButHotkeyOff)
-        XCTAssertEqual(AccessibilityState.of(trusted: false, hotkeyRunning: false), .notAllowed)
-        XCTAssertEqual(AccessibilityState.of(trusted: false, hotkeyRunning: true), .notAllowed)
+    func testStateFollowsTheThreeSignals() {
+        XCTAssertEqual(AccessibilityState.of(trusted: true, hotkeyRunning: true, postEventAccess: true), .working)
+        XCTAssertEqual(AccessibilityState.of(trusted: true, hotkeyRunning: true, postEventAccess: false), .trustedButCantPost)
+        XCTAssertEqual(AccessibilityState.of(trusted: true, hotkeyRunning: false, postEventAccess: true), .allowedButHotkeyOff)
+        XCTAssertEqual(AccessibilityState.of(trusted: false, hotkeyRunning: false, postEventAccess: false), .notAllowed)
+        XCTAssertEqual(AccessibilityState.of(trusted: false, hotkeyRunning: true, postEventAccess: true), .notAllowed)
     }
 
     func testAllAllowedNeedsAWorkingHotkey() {
         XCTAssertTrue(Permissions.allAllowed(micAllowed: true, accessibility: .working))
         XCTAssertFalse(Permissions.allAllowed(micAllowed: true, accessibility: .allowedButHotkeyOff))
+        XCTAssertFalse(Permissions.allAllowed(micAllowed: true, accessibility: .trustedButCantPost))
         XCTAssertFalse(Permissions.allAllowed(micAllowed: true, accessibility: .notAllowed))
         XCTAssertFalse(Permissions.allAllowed(micAllowed: false, accessibility: .working))
     }
@@ -24,6 +26,7 @@ final class PermissionsTests: XCTestCase {
         XCTAssertNil(AccessibilityState.disagreement(trusted: true, hotkeyRunning: true))
         XCTAssertNil(AccessibilityState.disagreement(trusted: false, hotkeyRunning: false))
         XCTAssertNotNil(AccessibilityState.disagreement(trusted: true, hotkeyRunning: false))
+        XCTAssertNotNil(AccessibilityState.disagreement(trusted: true, hotkeyRunning: true, postEventAccess: false))
         XCTAssertNotNil(AccessibilityState.disagreement(trusted: false, hotkeyRunning: true))
     }
 

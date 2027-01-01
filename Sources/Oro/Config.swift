@@ -124,6 +124,15 @@ enum Config {
         /// How often held modifier keys are looked at, and how long before giving up.
         static let keysEvery: TimeInterval = 0.012
         static let keysWait: TimeInterval = 1
+        /// Cap for waiting on fn to release, since some keyboards report it late.
+        static let fnKeysWait: TimeInterval = 0.15
+        /// Pacing for synthetic ⌘V events.
+        static let postCopyDelay: TimeInterval = 0.025
+        static let cmdDownToVDown: TimeInterval = 0.005
+        static let vDownToVUp: TimeInterval = 0.010
+        static let vUpToCmdUp: TimeInterval = 0.005
+        /// Wait after confirmed landing before putting the old clipboard back.
+        static let restoreCushion: TimeInterval = 0.080
     }
 
     /// Giving the clipboard back after a paste.
@@ -140,6 +149,8 @@ enum Config {
     enum PasteAgain {
         static let every: TimeInterval = 0.02
         static let wait: TimeInterval = 1
+        /// How long Paste Again waits on nil or fallback reads for a cold Electron box to settle.
+        static let settled: TimeInterval = 0.75
     }
 
     /// Keeping the speech model fast.

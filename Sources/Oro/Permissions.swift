@@ -2,20 +2,23 @@ import AVFoundation
 import AppKit
 import SwiftUI
 
-/// What the Accessibility row can truthfully say: the permission and the working hotkey are separate facts.
+/// What the Accessibility row can truthfully say: the permission, event posting, and the working hotkey are separate facts.
 enum AccessibilityState: Equatable {
     case working
     case notAllowed
     case allowedButHotkeyOff  // macOS says yes but the event tap won't run; the cause is not known (a stale entry after a signing change is one)
+    case trustedButCantPost   // macOS says trusted and hotkey runs, but CGPreflightPostEventAccess() is false
 
-    static func of(trusted: Bool, hotkeyRunning: Bool) -> Self {
+    static func of(trusted: Bool, hotkeyRunning: Bool, postEventAccess: Bool = true) -> Self {
         guard trusted else { return .notAllowed }
-        return hotkeyRunning ? .working : .allowedButHotkeyOff
+        guard hotkeyRunning else { return .allowedButHotkeyOff }
+        return postEventAccess ? .working : .trustedButCantPost
     }
 
-    /// A log line when the two signals disagree, else nil.
-    static func disagreement(trusted: Bool, hotkeyRunning: Bool) -> String? {
-        trusted == hotkeyRunning ? nil : "Accessibility signals disagree: trusted=\(trusted) hotkeyRunning=\(hotkeyRunning)"
+    /// A log line when the signals disagree, else nil.
+    static func disagreement(trusted: Bool, hotkeyRunning: Bool, postEventAccess: Bool = true) -> String? {
+        if trusted == hotkeyRunning && (trusted == postEventAccess || !trusted) { return nil }
+        return "Accessibility signals disagree: trusted=\(trusted) hotkeyRunning=\(hotkeyRunning) postEventAccess=\(postEventAccess)"
     }
 }
 
@@ -35,10 +38,15 @@ final class Permissions: ObservableObject {
     }
 
     @Published private(set) var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
-    @Published private(set) var accessibility = AccessibilityState.of(trusted: AXIsProcessTrusted(), hotkeyRunning: true)
+    @Published private(set) var accessibility = AccessibilityState.of(trusted: AXIsProcessTrusted(), hotkeyRunning: true,
+                                                                      postEventAccess: CGPreflightPostEventAccess())
     @Published private(set) var resetNotice: String?
     /// Set by the app: whether the hotkey's event tap is running. Assumed running until then.
     var hotkeyRunning: () -> Bool = { true }
+    /// Whether macOS allows posting synthetic keyboard events. Overridden in tests.
+    var postEventAccess: () -> Bool = { CGPreflightPostEventAccess() }
+    /// Requests event-posting permission when missing. Overridden in tests.
+    var requestPostEventAccess: () -> Bool = { CGRequestPostEventAccess() }
     /// Runs `tccutil reset` for a service and bundle ID. Overridden in tests.
     var runReset: (String, String) -> ResetResult = Permissions.runTccutil
     private var timer: Timer?
@@ -83,7 +91,8 @@ final class Permissions: ObservableObject {
         let mic = AVCaptureDevice.authorizationStatus(for: .audio)
         let trusted = AXIsProcessTrusted()
         let running = hotkeyRunning()
-        let ax = AccessibilityState.of(trusted: trusted, hotkeyRunning: running)
+        let canPost = postEventAccess()
+        let ax = AccessibilityState.of(trusted: trusted, hotkeyRunning: running, postEventAccess: canPost)
         if mic != microphone {
             microphone = mic
             resetNotice = nil
@@ -92,7 +101,7 @@ final class Permissions: ObservableObject {
             accessibility = ax
             resetNotice = nil
         }
-        let disagreement = AccessibilityState.disagreement(trusted: trusted, hotkeyRunning: running)
+        let disagreement = AccessibilityState.disagreement(trusted: trusted, hotkeyRunning: running, postEventAccess: canPost)
         if disagreement != lastDisagreement {
             lastDisagreement = disagreement
             if let disagreement { log(disagreement) }
@@ -136,6 +145,7 @@ final class Permissions: ObservableObject {
                 self?.runFixSteps(rest)
             }
         case .prompt:
+            _ = requestPostEventAccess()
             let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
             _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
             runFixSteps(rest)
@@ -245,7 +255,8 @@ struct PermissionsPage: View {
                 action: permissions.allowMicrophone) { permissions.reset("Microphone") }
             SettingsLine()
             row("Accessibility", "To see the hotkey and paste.", allowed: facts.accessibility == .working,
-                trouble: facts.accessibility == .allowedButHotkeyOff ? "Hotkey isn't running" : nil,
+                trouble: facts.accessibility == .allowedButHotkeyOff ? "Hotkey isn't running"
+                    : facts.accessibility == .trustedButCantPost ? "Trusted, can't post shortcuts" : nil,
                 button: "Fix…", action: permissions.fixAccessibility) { permissions.reset("Accessibility") }
         }
     }
@@ -268,6 +279,8 @@ struct PermissionsPage: View {
             steps.append("Accessibility: click Fix…, then turn on \(Brand.name) in \(Self.accessibilityList).")
         case .allowedButHotkeyOff:
             steps.append("Accessibility: click Fix…, then turn \(Brand.name) back on in \(Self.accessibilityList). macOS may be holding an old entry.")
+        case .trustedButCantPost:
+            steps.append("Accessibility: click Fix… to allow event posting, then turn \(Brand.name) back on in \(Self.accessibilityList).")
         }
         return steps.joined(separator: "\n")
     }
