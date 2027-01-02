@@ -94,4 +94,41 @@ final class Take {
             return drained
         }
     }
+
+    /// Transcribes a finished take, preferring `stream` when available and falling back to batch
+    /// `trim` + `batchWrite` on stream error or empty stream text (so short utterances get greedy retry).
+    static func transcribe(
+        rawSamples: [Float],
+        stream: StreamSession?,
+        stages: Stages,
+        trim: ([Float]) -> [Float],
+        batchWrite: ([Float], @escaping Speech.Mark) async throws -> String,
+        onError: (String) -> Void = { _ in }
+    ) async -> DictationMachine.Transcript {
+        guard !rawSamples.isEmpty else {
+            stream?.cancel()
+            return .silence
+        }
+        if let stream {
+            do {
+                let text = try await stream.finish(mark: stages.mark)
+                if !text.isEmpty {
+                    return .text(text)
+                }
+            } catch {
+                onError("streaming transcription failed; falling back to batch: \(error.localizedDescription)")
+                stream.cancel()
+            }
+        }
+        let audio = stages.time(.trim) { trim(rawSamples) }
+        guard !audio.isEmpty else {
+            return .silence
+        }
+        do {
+            return .text(try await batchWrite(audio, stages.mark))
+        } catch {
+            onError("transcription failed: \(error.localizedDescription)")
+            return .failed
+        }
+    }
 }

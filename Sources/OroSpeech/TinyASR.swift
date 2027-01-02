@@ -1,6 +1,7 @@
 import CTinyASR
 import CryptoKit
 import Foundation
+import OroCore
 
 /// Errors thrown when TinyASR resources are missing, downloads fail, or the C engine fails.
 public enum TinyASRError: LocalizedError, Equatable, Sendable {
@@ -480,7 +481,8 @@ final class TinyASREngine: @unchecked Sendable {
         var sawSpeech = false
     }
 
-    private static let speechThreshold: Float = 0.005
+    static let speechThreshold: Float = 0.005
+    static let speechFrameSamples = 320
 
     private let model: OpaquePointer
     private let queue: DispatchQueue
@@ -596,7 +598,7 @@ final class TinyASREngine: @unchecked Sendable {
             while state.pending.count - offset >= chunkSamples {
                 let end = offset + chunkSamples
                 if !state.sawSpeech {
-                    state.sawSpeech = state.pending[offset..<end].contains { abs($0) > Self.speechThreshold }
+                    state.sawSpeech = Self.containsSpeech(state.pending[offset..<end])
                 }
                 state.pending[offset..<end].withUnsafeBufferPointer { buffer in
                     guard let base = buffer.baseAddress, !buffer.isEmpty else { return }
@@ -791,6 +793,25 @@ final class TinyASREngine: @unchecked Sendable {
         while let raw = tinyasr_file_next(file) {
             chunks.append(String(cString: raw))
         }
+    }
+
+    /// Matches `OroCore.trimSilence`: returns `true` if any 20 ms frame (320 samples @ 16 kHz)
+    /// has RMS energy above `threshold`, ignoring isolated clicks and low-level noise.
+    static func containsSpeech(
+        _ samples: ArraySlice<Float>,
+        frameSize: Int = speechFrameSamples,
+        threshold: Float = speechThreshold
+    ) -> Bool {
+        guard frameSize > 0, samples.count >= frameSize else { return false }
+        let limit = samples.endIndex - frameSize
+        var offset = samples.startIndex
+        while offset <= limit {
+            if OroCore.rms(samples[offset..<(offset + frameSize)]) > threshold {
+                return true
+            }
+            offset += frameSize
+        }
+        return false
     }
 
     static func inspectAudio(_ audio: [Float]) -> (hasSignal: Bool, needsSanitize: Bool) {

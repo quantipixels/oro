@@ -262,6 +262,36 @@ final class TinyASRTests: XCTestCase {
         XCTAssertEqual(try TinyASREngine.joinWords(from: []), "")
     }
 
+    func testContainsSpeechUses20msRMSGateIgnoringClicksAndLowLevelNoise() {
+        let frame = TinyASREngine.speechFrameSamples
+        XCTAssertEqual(frame, 320)
+
+        // Silence and sub-threshold continuous noise do not trip sawSpeech.
+        let silence = [Float](repeating: 0, count: frame * 4)
+        XCTAssertFalse(TinyASREngine.containsSpeech(silence[...]))
+
+        let lowNoise = [Float](repeating: 0.004, count: frame * 4)
+        XCTAssertFalse(TinyASREngine.containsSpeech(lowNoise[...]))
+
+        // A single click spike (0.05) in a 320-sample frame has RMS 0.05/sqrt(320) ~= 0.0028 < 0.005.
+        var singleClick = [Float](repeating: 0.001, count: frame * 4)
+        singleClick[frame + 17] = 0.05
+        XCTAssertFalse(TinyASREngine.containsSpeech(singleClick[...]))
+
+        // Sub-frame audio never qualifies.
+        let tooShort = [Float](repeating: 0.2, count: frame - 1)
+        XCTAssertFalse(TinyASREngine.containsSpeech(tooShort[...]))
+
+        // One 20 ms speech frame after click/noise trips sawSpeech, including non-zero ArraySlice startIndex.
+        var clickThenSpeech = singleClick
+        for i in (frame * 2)..<(frame * 3) {
+            clickThenSpeech[i] = 0.02
+        }
+        XCTAssertTrue(TinyASREngine.containsSpeech(clickThenSpeech[...]))
+        XCTAssertFalse(TinyASREngine.containsSpeech(clickThenSpeech[0..<(frame * 2)]))
+        XCTAssertTrue(TinyASREngine.containsSpeech(clickThenSpeech[(frame * 2)..<(frame * 3)]))
+    }
+
     func testBackendTinyAsrLoadsTranscribesAndAppliesWordFixes() async throws {
         let files: TinyASR.Files
         do {

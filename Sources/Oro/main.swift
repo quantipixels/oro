@@ -697,33 +697,16 @@ final class Oro: NSObject, NSApplicationDelegate {
         let languages = settings.languages
         // A `@Sendable` job, so it runs off the main thread.
         transcriptions.add { [self] in
-            guard !rawSamples.isEmpty else {
-                stream?.cancel()
-                await send(.transcribed(take.id, .silence))
-                return
-            }
-            if let stream {
-                do {
-                    let text = try await stream.finish(mark: take.stages.mark)
-                    await send(.transcribed(take.id, text.isEmpty ? .silence : .text(text)))
-                    return
-                } catch {
-                    log("streaming transcription failed; falling back to batch: \(error.localizedDescription)")
-                    stream.cancel()
-                }
-            }
-            let audio = take.stages.time(.trim) { trimSilence(rawSamples) }
-            guard !audio.isEmpty else {
-                await send(.transcribed(take.id, .silence))
-                return
-            }
-            let transcript: DictationMachine.Transcript
-            do {
-                transcript = .text(try await speech.write(audio, languages: languages, mark: take.stages.mark))
-            } catch {
-                log("transcription failed: \(error.localizedDescription)")
-                transcript = .failed
-            }
+            let transcript = await Take.transcribe(
+                rawSamples: rawSamples,
+                stream: stream,
+                stages: take.stages,
+                trim: trimSilence,
+                batchWrite: { audio, mark in
+                    try await speech.write(audio, languages: languages, mark: mark)
+                },
+                onError: { log($0) }
+            )
             await send(.transcribed(take.id, transcript))
         }
     }

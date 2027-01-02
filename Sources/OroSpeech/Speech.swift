@@ -15,7 +15,9 @@ public enum SpeechError: LocalizedError, Equatable, Sendable {
 
 /// Turns recorded audio into the text Oro pastes: the speech model, then the
 /// word spotter when listening for words is on, then the fixes from words.txt.
-/// Dictation, `--transcribe` and `--bench` all go through `write`, so they never drift apart.
+/// Batch callers (`--transcribe`, `--bench`) go through `write`, and streaming
+/// callers (`--bench-stream`, live dictation) go through `startStream`; both
+/// apply the same words.txt fixes and context terms so they never drift apart.
 /// The models run off the actor, so it stays free while one works: each `await`
 /// lets other calls in, and whatever a call needs after one is taken before it.
 public actor Speech {
@@ -109,7 +111,9 @@ public actor Speech {
     /// Returns `nil` when the active backend only supports batch transcription.
     public func startStream(languages: [SpokenLanguage] = []) async throws -> StreamSession? {
         guard let backend, let streaming = backend.stream else { return nil }
-        _ = reloadWordsIfChanged()
+        if reloadWordsIfChanged(), !backend.spots || !listening || words.terms.isEmpty {
+            spotterModels.drop()
+        }
         let snapshotWords = words
         let contextTerms = snapshotWords.terms.keys.sorted()
         nextStreamID &+= 1
