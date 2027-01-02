@@ -211,6 +211,30 @@ final class TinyASRTests: XCTestCase {
         XCTAssertEqual(TinyASREngine.prepareAudio([0.5], leadSilenceSamples: -3), [0.5])
     }
 
+    func testInspectAudioAndSanitizeIntoScratch() {
+        XCTAssertFalse(TinyASREngine.inspectAudio([]).hasSignal)
+        XCTAssertFalse(TinyASREngine.inspectAudio([]).needsSanitize)
+        XCTAssertFalse(TinyASREngine.inspectAudio([0, 1e-6, -1e-6]).hasSignal)
+        XCTAssertFalse(TinyASREngine.inspectAudio([0, 1e-6, -1e-6]).needsSanitize)
+        let normal = TinyASREngine.inspectAudio([0, 0.5, -1.0, 1.0])
+        XCTAssertTrue(normal.hasSignal)
+        XCTAssertFalse(normal.needsSanitize)
+        let overflowOnly = TinyASREngine.inspectAudio([2.0])
+        XCTAssertTrue(overflowOnly.hasSignal)
+        XCTAssertTrue(overflowOnly.needsSanitize)
+        let nonFinite = TinyASREngine.inspectAudio([0, .nan])
+        XCTAssertFalse(nonFinite.hasSignal)
+        XCTAssertTrue(nonFinite.needsSanitize)
+
+        var scratch: [Float] = []
+        TinyASREngine.sanitize([0.25, .nan, 1.5, -2.0, .infinity], into: &scratch)
+        XCTAssertEqual(scratch, [0.25, 0, 1.0, -1.0, 0])
+        let capacityBefore = scratch.capacity
+        TinyASREngine.sanitize([-0.5, .infinity], into: &scratch)
+        XCTAssertEqual(scratch, [-0.5, 0])
+        XCTAssertEqual(scratch.capacity, capacityBefore)
+    }
+
     func testContextFromTermsAndScoreSanitization() {
         XCTAssertNil(TinyASRContext.from(terms: []))
         XCTAssertNil(TinyASRContext.from(terms: ["", "   \n "]))

@@ -1,13 +1,15 @@
 import Accelerate
 
+public func rms(_ samples: UnsafeBufferPointer<Float>) -> Float {
+    guard let base = samples.baseAddress, !samples.isEmpty else { return 0 }
+    var result: Float = 0
+    vDSP_rmsqv(base, 1, &result, vDSP_Length(samples.count))
+    return result
+}
+
 public func rms(_ samples: ArraySlice<Float>) -> Float {
     guard !samples.isEmpty else { return 0 }
-    var result: Float = 0
-    samples.withUnsafeBufferPointer {
-        guard let base = $0.baseAddress else { return }
-        vDSP_rmsqv(base, 1, &result, vDSP_Length($0.count))
-    }
-    return result
+    return samples.withUnsafeBufferPointer { rms($0) }
 }
 
 /// Cuts silence from both ends, keeping a quarter second around the speech.
