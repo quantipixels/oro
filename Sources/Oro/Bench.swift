@@ -156,8 +156,31 @@ enum Bench {
                             total: total))
     }
 
+    /// Streams audio chunks while "speaking", flushes so only release work remains,
+    /// then times the post-release `finish()` call.
+    private static func writeStreaming(_ recorded: [Float], with oro: HeadlessOro) async throws -> (text: String, times: Times) {
+        guard let session = try await oro.speech.startStream(languages: oro.settings.languages) else {
+            return try await write(recorded, with: oro)
+        }
+        let chunkSize = sampleRate / 10  // 100 ms chunks
+        var offset = 0
+        while offset < recorded.count {
+            let end = min(recorded.count, offset + chunkSize)
+            session.push(Array(recorded[offset..<end]))
+            offset = end
+        }
+        await session.flush()
+        let stages = Stages()
+        let begun = ContinuousClock.now
+        let text = recorded.isEmpty ? { session.cancel(); return "" }() : try await session.finish(mark: stages.mark)
+        let total = (ContinuousClock.now - begun) / .milliseconds(1)
+        return (text, Times(trim: stages.milliseconds(.trim), model: stages.milliseconds(.model),
+                            wordSpotter: stages.milliseconds(.wordSpotter), wordFixes: stages.milliseconds(.wordFixes),
+                            total: total))
+    }
+
     /// The report for `folder`, as JSON.
-    static func run(folder: URL) async throws -> String {
+    static func run(folder: URL, streaming: Bool = false) async throws -> String {
         let found = try clips(in: folder)
         for reason in found.skipped { note("skipped \(reason)") }
         let oro = HeadlessOro()
@@ -171,18 +194,19 @@ enum Bench {
         }
         guard !loaded.isEmpty else { throw Failure.noClips(folder.lastPathComponent) }
 
-        note("loading \(oro.settings.model.rawValue)")
+        note("loading \(oro.settings.model.rawValue)\(streaming ? " (streaming)" : "")")
         try await oro.loadModel()
         try await oro.downloadSpotterIfWanted()
+        let pass: ([Float], HeadlessOro) async throws -> (text: String, times: Times) = streaming ? writeStreaming : write
         note("warming up on \(loaded.count) clips")
-        for item in loaded { _ = try await write(item.samples, with: oro) }
+        for item in loaded { _ = try await pass(item.samples, oro) }
 
         // Whole passes, so a slow spell is spread over every clip rather than falling on one.
         var results = [[(text: String, times: Times)]](repeating: [], count: loaded.count)
         for trial in 1...trials {
             note("trial \(trial) of \(trials)")
             for (index, item) in loaded.enumerated() {
-                results[index].append(try await write(item.samples, with: oro))
+                results[index].append(try await pass(item.samples, oro))
             }
         }
 

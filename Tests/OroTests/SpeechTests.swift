@@ -167,4 +167,56 @@ final class SpeechTests: XCTestCase {
             XCTFail("unexpected error: \(error)")
         }
     }
+
+    func testStartStreamReturnsNilForBatchBackendAndAppliesWordFixesForStreamingBackend() async throws {
+        try "meeting -> standup\nKubernetes\n".write(to: list, atomically: true, encoding: .utf8)
+
+        let batchSpeech = speech()
+        try await batchSpeech.load(.v3)
+        let batchSession = try await batchSpeech.startStream()
+        XCTAssertNil(batchSession)
+
+        let events = OSAllocatedUnfairLock(initialState: [String]())
+        let streamBackend = Backend(
+            spots: false,
+            stream: StreamingBackend(
+                start: { id, _, terms in
+                    events.withLock { $0.append("start:\(id):\(terms.joined(separator: ","))") }
+                },
+                push: { id, samples in
+                    events.withLock { $0.append("push:\(id):\(samples.count)") }
+                },
+                flush: {
+                    events.withLock { $0.append("flush") }
+                },
+                finish: { id, endSilence, _ in
+                    events.withLock { $0.append("finish:\(id):\(endSilence)") }
+                    return "  join the meeting  "
+                },
+                cancel: { id in
+                    events.withLock { $0.append("cancel:\(id)") }
+                }
+            ),
+            write: { _, _, _, _, _ in "batch" },
+            warmUp: { _ in }
+        )
+        let streamingSpeech = Speech(words: list, listening: false, endSilence: 4800, load: { _ in streamBackend })
+        try await streamingSpeech.load(.tinyAsr)
+
+        let firstStream = try await streamingSpeech.startStream()
+        let session = try XCTUnwrap(firstStream)
+        session.push([0.1, 0.2, 0.3])
+        await session.flush()
+        let text = try await session.finish()
+        XCTAssertEqual(text, "join the standup")
+
+        let secondStream = try await streamingSpeech.startStream()
+        let second = try XCTUnwrap(secondStream)
+        second.cancel()
+
+        XCTAssertEqual(
+            events.withLock { $0 },
+            ["start:1:Kubernetes,standup", "push:1:3", "flush", "finish:1:4800", "start:2:Kubernetes,standup", "cancel:2"]
+        )
+    }
 }

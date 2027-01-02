@@ -262,6 +262,36 @@ final class TinyASRTests: XCTestCase {
         XCTAssertEqual(try TinyASREngine.joinWords(from: []), "")
     }
 
+    func testContainsSpeechUses20msRMSGateIgnoringClicksAndLowLevelNoise() {
+        let frame = TinyASREngine.speechFrameSamples
+        XCTAssertEqual(frame, 320)
+
+        // Silence and sub-threshold continuous noise do not trip sawSpeech.
+        let silence = [Float](repeating: 0, count: frame * 4)
+        XCTAssertFalse(TinyASREngine.containsSpeech(silence[...]))
+
+        let lowNoise = [Float](repeating: 0.004, count: frame * 4)
+        XCTAssertFalse(TinyASREngine.containsSpeech(lowNoise[...]))
+
+        // A single click spike (0.05) in a 320-sample frame has RMS 0.05/sqrt(320) ~= 0.0028 < 0.005.
+        var singleClick = [Float](repeating: 0.001, count: frame * 4)
+        singleClick[frame + 17] = 0.05
+        XCTAssertFalse(TinyASREngine.containsSpeech(singleClick[...]))
+
+        // Sub-frame audio never qualifies.
+        let tooShort = [Float](repeating: 0.2, count: frame - 1)
+        XCTAssertFalse(TinyASREngine.containsSpeech(tooShort[...]))
+
+        // One 20 ms speech frame after click/noise trips sawSpeech, including non-zero ArraySlice startIndex.
+        var clickThenSpeech = singleClick
+        for i in (frame * 2)..<(frame * 3) {
+            clickThenSpeech[i] = 0.02
+        }
+        XCTAssertTrue(TinyASREngine.containsSpeech(clickThenSpeech[...]))
+        XCTAssertFalse(TinyASREngine.containsSpeech(clickThenSpeech[0..<(frame * 2)]))
+        XCTAssertTrue(TinyASREngine.containsSpeech(clickThenSpeech[(frame * 2)..<(frame * 3)]))
+    }
+
     func testBackendTinyAsrLoadsTranscribesAndAppliesWordFixes() async throws {
         let files: TinyASR.Files
         do {
@@ -334,5 +364,70 @@ final class TinyASRTests: XCTestCase {
         XCTAssertFalse(biased.isEmpty)
         XCTAssertTrue(biased.lowercased().contains("kubernetes"), "expected biased term in: \(biased)")
         XCTAssertTrue(biased.lowercased().contains("postgresql"), "expected biased term in: \(biased)")
+    }
+
+    func testStreamingSessionLifecycleAndCancel() async throws {
+        let files: TinyASR.Files
+        do {
+            files = try TinyASR.resolve()
+        } catch {
+            throw XCTSkip("TinyASR models unavailable (set \(TinyASR.environmentKey)): \(error.localizedDescription)")
+        }
+
+        let wordsFile = try makeTempDir("words-stream").appendingPathComponent("words.txt")
+        try "meeting -> standup\n".write(to: wordsFile, atomically: true, encoding: .utf8)
+
+        let speech = Speech(
+            words: wordsFile,
+            tinyAsr: files.directory,
+            listening: false,
+            endSilence: Int(0.3 * Double(sampleRate)),
+            warmUpSilence: sampleRate,
+            log: { _ in }
+        )
+        try await speech.load(.tinyAsr)
+
+        let aiff = try makeTempDir("audio-stream").appendingPathComponent("stream.aiff")
+        let say = Process()
+        say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        say.arguments = ["-o", aiff.path, "Please schedule the meeting for tomorrow morning."]
+        try say.run()
+        say.waitUntilExit()
+        try XCTSkipUnless(say.terminationStatus == 0, "macOS say failed")
+
+        let samples = try Speech.samples(inFile: aiff.path)
+        let startedSession = try await speech.startStream(languages: [.init(rawValue: "fr")!])
+        let session = try XCTUnwrap(startedSession)
+        // Push 1s of leading silence before speech to guard against dropping the opening clause.
+        session.push([Float](repeating: 0, count: sampleRate))
+        let chunkSize = sampleRate / 10
+        var offset = 0
+        while offset < samples.count {
+            let end = min(samples.count, offset + chunkSize)
+            Array(samples[offset..<end]).withUnsafeBufferPointer { session.push($0) }
+            offset = end
+        }
+        await session.flush()
+        let text = try await session.finish()
+        XCTAssertFalse(text.isEmpty)
+        XCTAssertTrue(text.lowercased().contains("please"), "expected opening word after leading silence: \(text)")
+        XCTAssertTrue(text.lowercased().contains("tomorrow"), "unexpected streaming transcript: \(text)")
+        XCTAssertTrue(text.lowercased().contains("standup"), "expected words.txt fix in streaming transcript: \(text)")
+
+        // Cancelling a live session frees it cleanly so finish() throws sessionFailed.
+        let startedCancelled = try await speech.startStream()
+        let cancelled = try XCTUnwrap(startedCancelled)
+        cancelled.push([Float](repeating: 0, count: chunkSize))
+        cancelled.cancel()
+        do {
+            _ = try await cancelled.finish()
+            XCTFail("expected finish() on cancelled session to throw")
+        } catch let error as TinyASRError {
+            if case .sessionFailed = error {
+                // expected
+            } else {
+                XCTFail("unexpected TinyASRError: \(error)")
+            }
+        }
     }
 }
