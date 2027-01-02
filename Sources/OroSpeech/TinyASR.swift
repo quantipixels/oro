@@ -45,15 +45,7 @@ public enum TinyASR {
     public static let baseURL = URL(string: "https://raw.githubusercontent.com/dkaraush/tinyasr/\(pinnedCommit)/models/")!
     /// Leading silence prepended before each utterance to avoid truncating immediate starts.
     public static let leadSilenceSamples = 9_600
-    /// Number of worker threads matched to the fastest CPU cluster (P-cores on Apple Silicon).
-    public static let defaultThreads: UInt32 = {
-        var perfCores: Int32 = 0
-        var size = MemoryLayout<Int32>.size
-        if sysctlbyname("hw.perflevel0.physicalcpu", &perfCores, &size, nil, 0) == 0, perfCores > 0 {
-            return UInt32(perfCores)
-        }
-        return UInt32(max(1, ProcessInfo.processInfo.activeProcessorCount))
-    }()
+    public static let defaultThreads: UInt32 = 4
 
     struct Asset: Equatable, Sendable {
         let name: String
@@ -476,20 +468,6 @@ private struct TinyASRModelHandle: @unchecked Sendable {
     let pointer: OpaquePointer
 }
 
-/// Bridges `tinyasr_set_parallel_for` onto GCD so TinyASR uses Apple's managed thread pool without spawning its own.
-private func tinyASRGCDParallelFor(
-    _ user: UnsafeMutableRawPointer?,
-    _ n: Int,
-    _ task: tinyasr_task?,
-    _ ctx: UnsafeMutableRawPointer?
-) {
-    guard let task, n > 0 else { return }
-    let rawCtx = UInt(bitPattern: ctx)
-    DispatchQueue.concurrentPerform(iterations: n) { index in
-        task(UnsafeMutableRawPointer(bitPattern: rawCtx), index)
-    }
-}
-
 /// Owns a loaded `tinyasr_models` handle and serializes all C FFI calls off Swift's cooperative pool.
 final class TinyASREngine: @unchecked Sendable {
     private let model: OpaquePointer
@@ -525,7 +503,7 @@ final class TinyASREngine: @unchecked Sendable {
                     continuation.resume(throwing: TinyASRError.loadFailed(reason.isEmpty ? "unknown error" : reason))
                     return
                 }
-                tinyasr_set_parallel_for(loaded, tinyASRGCDParallelFor, nil, threads)
+                tinyasr_set_threads(loaded, threads)
                 continuation.resume(returning: TinyASRModelHandle(pointer: loaded))
             }
         }
