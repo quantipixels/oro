@@ -472,12 +472,13 @@ private struct TinyASRModelHandle: @unchecked Sendable {
 final class TinyASREngine: @unchecked Sendable {
     private let model: OpaquePointer
     private let queue: DispatchQueue
-    private let leadSilenceSamples: Int
+    private let leadSilence: [Float]
+    private var sanitizeScratch: [Float] = []
 
     private init(model: OpaquePointer, queue: DispatchQueue, leadSilenceSamples: Int) {
         self.model = model
         self.queue = queue
-        self.leadSilenceSamples = leadSilenceSamples
+        self.leadSilence = leadSilenceSamples > 0 ? [Float](repeating: 0, count: leadSilenceSamples) : []
     }
 
     /// Loads model weights and configures threads on the dedicated serial queue off Swift's cooperative pool.
@@ -551,11 +552,18 @@ final class TinyASREngine: @unchecked Sendable {
         guard !language.isEmpty else {
             throw TinyASRError.sessionFailed("language code must not be empty")
         }
-        let sanitized = Self.prepareAudio(audio, leadSilenceSamples: leadSilenceSamples)
-        let hasSignal = audio.contains { $0.isFinite && abs($0) > 1e-5 }
-        let primary = try decode(sanitized, language: language, beam: beam, context: context)
-        if primary.isEmpty && retryGreedyOnEmpty && hasSignal && beam != 1 {
-            return try decode(sanitized, language: language, beam: 1, context: context)
+        let inspection = Self.inspectAudio(audio)
+        if inspection.needsSanitize {
+            Self.sanitize(audio, into: &sanitizeScratch)
+            let primary = try decode(sanitizeScratch, language: language, beam: beam, context: context)
+            if primary.isEmpty && retryGreedyOnEmpty && inspection.hasSignal && beam != 1 {
+                return try decode(sanitizeScratch, language: language, beam: 1, context: context)
+            }
+            return primary
+        }
+        let primary = try decode(audio, language: language, beam: beam, context: context)
+        if primary.isEmpty && retryGreedyOnEmpty && inspection.hasSignal && beam != 1 {
+            return try decode(audio, language: language, beam: 1, context: context)
         }
         return primary
     }
@@ -581,6 +589,12 @@ final class TinyASREngine: @unchecked Sendable {
         }
 
         var jsonChunks: [String] = []
+        if !leadSilence.isEmpty {
+            leadSilence.withUnsafeBufferPointer { buffer in
+                guard let base = buffer.baseAddress, !buffer.isEmpty else { return }
+                tinyasr_file_push(file, base, buffer.count)
+            }
+        }
         pcm.withUnsafeBufferPointer { buffer in
             guard let base = buffer.baseAddress, !buffer.isEmpty else { return }
             tinyasr_file_push(file, base, buffer.count)
@@ -613,6 +627,29 @@ final class TinyASREngine: @unchecked Sendable {
     private static func drain(_ file: OpaquePointer, into chunks: inout [String]) {
         while let raw = tinyasr_file_next(file) {
             chunks.append(String(cString: raw))
+        }
+    }
+
+    static func inspectAudio(_ audio: [Float]) -> (hasSignal: Bool, needsSanitize: Bool) {
+        var hasSignal = false
+        var needsSanitize = false
+        for sample in audio {
+            if !sample.isFinite {
+                needsSanitize = true
+            } else {
+                if sample < -1 || sample > 1 { needsSanitize = true }
+                if !hasSignal && abs(sample) > 1e-5 { hasSignal = true }
+            }
+            if hasSignal && needsSanitize { break }
+        }
+        return (hasSignal, needsSanitize)
+    }
+
+    static func sanitize(_ audio: [Float], into scratch: inout [Float]) {
+        scratch.removeAll(keepingCapacity: true)
+        scratch.reserveCapacity(audio.count)
+        for sample in audio {
+            scratch.append(sample.isFinite ? min(1, max(-1, sample)) : 0)
         }
     }
 

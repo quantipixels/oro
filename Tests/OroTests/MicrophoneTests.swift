@@ -787,6 +787,31 @@ final class MicrophoneTests: XCTestCase {
         }
     }
 
+    func testTapConverterReusesBuffersWithSampleBufferListener() {
+        final class Collector: @unchecked Sendable {
+            var samples: [Float] = []
+            var levels: [Float] = []
+        }
+        let collector = Collector()
+        let listener = MicListener(
+            sampleBuffer: { buffer in
+                collector.samples.append(contentsOf: buffer)
+            },
+            level: { collector.levels.append($0) }
+        )
+        let tap = TapConverter(sampleRate: 16_000, tailRule: rule, log: { _ in }, listener: listener)
+        // Small then larger then smaller resampled stereo chunks, plus mono pass-through.
+        tap.feed(pcm(48_000, 1200, channels: 2) { ch, _ in ch == 0 ? 0.2 : -0.9 }, at: captured(0))
+        tap.feed(pcm(48_000, 9600, channels: 2) { ch, _ in ch == 0 ? 0.4 : -0.9 }, at: captured(0.025))
+        tap.feed(pcm(48_000, 600, channels: 4) { ch, _ in [0.4, 0.0, 0.2, 0.4][ch] }, at: captured(0.225))
+        tap.feed(pcm(16_000, 400, channels: 1) { _, _ in 0.6 }, at: captured(0.2375))
+        let total = tap.finish()
+        XCTAssertEqual(collector.samples.count, total)
+        XCTAssertEqual(Double(total), Double(1200 + 9600 + 600) / 3.0 + 400, accuracy: 2)
+        XCTAssertFalse(collector.levels.isEmpty)
+        XCTAssertEqual(Array(collector.samples.suffix(400)), [Float](repeating: 0.6, count: 400))
+    }
+
     /// The real engine, never started: nothing is recorded.
     func testARealEngineIsReleasedAndAGoneDeviceFallsBack() {
         final class Lines: @unchecked Sendable { var all: [String] = [] }

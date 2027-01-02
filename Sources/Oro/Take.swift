@@ -30,7 +30,7 @@ final class Take {
 
     /// Appends resampled audio directly from the microphone tap thread,
     /// avoiding main-thread hops and reallocations on every CoreAudio buffer.
-    func appendSamples(_ chunk: [Float]) {
+    func appendSamples(_ chunk: UnsafeBufferPointer<Float>) {
         guard !chunk.isEmpty else { return }
         sampleLock.withLock {
             if _samples.isEmpty {
@@ -38,6 +38,10 @@ final class Take {
             }
             _samples.append(contentsOf: chunk)
         }
+    }
+
+    func appendSamples(_ chunk: [Float]) {
+        chunk.withUnsafeBufferPointer { appendSamples($0) }
     }
 
     /// Moves all accumulated samples out in O(1) and releases the buffer.

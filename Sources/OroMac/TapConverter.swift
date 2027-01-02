@@ -11,6 +11,10 @@ final class TapConverter: @unchecked Sendable {
     private let listener: MicListener
     private var converter: AVAudioConverter?
     private let newConverter: (AVAudioFormat, AVAudioFormat) -> AVAudioConverter?
+    private var monoFormat: AVAudioFormat?
+    private var monoBuffer: AVAudioPCMBuffer?
+    private var outputBuffer: AVAudioPCMBuffer?
+    private var pendingInput: AVAudioPCMBuffer?
     private var tail: ReleaseTail
     /// The release being waited for, and what to call once it has been heard out.
     private var awaited: (release: TimeInterval, heard: @Sendable () -> Void)?
@@ -112,16 +116,40 @@ final class TapConverter: @unchecked Sendable {
     private func mono(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
         let frames = Int(buffer.frameLength)
         let channels = Int(buffer.format.channelCount)
-        guard let source = buffer.floatChannelData,
-              let format = AVAudioFormat(standardFormatWithSampleRate: buffer.format.sampleRate, channels: 1),
-              let mixed = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength),
-              let target = mixed.floatChannelData?[0] else { return nil }
+        guard let source = buffer.floatChannelData else { return nil }
+        if channels == 1 && buffer.stride == 1 {
+            return buffer
+        }
+        let rate = buffer.format.sampleRate
+        let format: AVAudioFormat
+        if let existing = monoFormat, existing.sampleRate == rate {
+            format = existing
+        } else {
+            guard let created = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1) else { return nil }
+            monoFormat = created
+            format = created
+            monoBuffer = nil
+        }
+        let mixed: AVAudioPCMBuffer
+        if let existing = monoBuffer, existing.format == format, existing.frameCapacity >= buffer.frameLength {
+            mixed = existing
+        } else {
+            guard let created = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength) else { return nil }
+            monoBuffer = created
+            mixed = created
+        }
+        guard let target = mixed.floatChannelData?[0] else { return nil }
         mixed.frameLength = buffer.frameLength
         let used = channels > 2 ? channels : 1
-        for frame in 0..<frames {
-            var sum: Float = 0
-            for channel in 0..<used { sum += source[channel][frame * buffer.stride] }
-            target[frame] = sum / Float(used)
+        let stride = buffer.stride
+        if used == 1 && stride == 1 {
+            target.update(from: source[0], count: frames)
+        } else {
+            for frame in 0..<frames {
+                var sum: Float = 0
+                for channel in 0..<used { sum += source[channel][frame * stride] }
+                target[frame] = sum / Float(used)
+            }
         }
         return mixed
     }
@@ -135,12 +163,14 @@ final class TapConverter: @unchecked Sendable {
     }
 
     private func convert(_ input: AVAudioPCMBuffer) -> Bool {
-        nonisolated(unsafe) var pending: AVAudioPCMBuffer? = input
+        pendingInput = input
+        defer { pendingInput = nil }
         let ratio = output.sampleRate / input.format.sampleRate
-        return pull(capacity: Int(Double(input.frameLength) * ratio) + 4096) { _, status in
-            defer { pending = nil }
-            status.pointee = pending == nil ? .noDataNow : .haveData
-            return pending
+        return pull(capacity: Int(Double(input.frameLength) * ratio) + 4096) { [self] _, status in
+            let next = pendingInput
+            pendingInput = nil
+            status.pointee = next == nil ? .noDataNow : .haveData
+            return next
         }
     }
 
@@ -155,10 +185,21 @@ final class TapConverter: @unchecked Sendable {
     }
 
     private func pull(capacity: Int, from input: @escaping AVAudioConverterInputBlock) -> Bool {
-        guard let converter,
-              let out = AVAudioPCMBuffer(pcmFormat: output, frameCapacity: AVAudioFrameCount(capacity)) else {
+        guard let converter else {
             problem = "no converter for this format"
             return false
+        }
+        let needed = AVAudioFrameCount(capacity)
+        let out: AVAudioPCMBuffer
+        if let existing = outputBuffer, existing.frameCapacity >= needed {
+            out = existing
+        } else {
+            guard let created = AVAudioPCMBuffer(pcmFormat: output, frameCapacity: needed) else {
+                problem = "no converter for this format"
+                return false
+            }
+            outputBuffer = created
+            out = created
         }
         while true {
             out.frameLength = 0
@@ -176,11 +217,12 @@ final class TapConverter: @unchecked Sendable {
 
     private func deliver(_ buffer: AVAudioPCMBuffer) {
         guard let data = buffer.floatChannelData?[0] else { return }
-        let chunk = Array(UnsafeBufferPointer(start: data, count: Int(buffer.frameLength)))
-        guard !chunk.isEmpty else { return }
-        delivered += chunk.count
-        listener.samples(chunk)
-        listener.level(rms(chunk[...]))
+        let count = Int(buffer.frameLength)
+        guard count > 0 else { return }
+        let samples = UnsafeBufferPointer(start: data, count: count)
+        delivered += count
+        listener.sampleBuffer(samples)
+        listener.level(rms(samples))
     }
 
     /// Once per engine, so dropped audio is visible without flooding the log.

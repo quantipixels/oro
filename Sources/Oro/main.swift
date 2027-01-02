@@ -613,7 +613,7 @@ final class Oro: NSObject, NSApplicationDelegate {
         // The listener's closures run off the main thread; the take is only used back on it.
         nonisolated(unsafe) let failing = take
         microphone.open(input: settings.microphone, listener: MicListener(
-            samples: { chunk in
+            sampleBuffer: { chunk in
                 take.appendSamples(chunk)
                 take.stages.end(.keyToAudio)
             },

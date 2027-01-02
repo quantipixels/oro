@@ -48,7 +48,7 @@ final class LevelTest: ObservableObject {
         run += 1
         let this = run, meter = LevelMeterThrottle()
         microphone.open(input: input, listener: MicListener(
-            samples: { _ in },
+            sampleBuffer: { _ in },
             level: { [weak self] rms in
                 guard let heard = meter.push(CGFloat(min(1, rms * Config.Recording.levelGain))) else { return }
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.show(heard, from: this) } }

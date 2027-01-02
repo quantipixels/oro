@@ -19,7 +19,8 @@ public struct MicListener: Sendable {
 
     /// Mono audio at the rate `Microphone` was made with, in order. Comes from the
     /// audio thread, or from the microphone's queue for an engine's last samples.
-    let samples: @Sendable ([Float]) -> Void
+    /// The buffer is only valid for the duration of the synchronous callback.
+    let sampleBuffer: @Sendable (UnsafeBufferPointer<Float>) -> Void
     /// RMS of each of those chunks.
     let level: @Sendable (Float) -> Void
     /// Sent on the microphone's queue.
@@ -30,7 +31,17 @@ public struct MicListener: Sendable {
         level: @escaping @Sendable (Float) -> Void = { _ in },
         event: @escaping @Sendable (Event) -> Void = { _ in }
     ) {
-        self.samples = samples
+        self.sampleBuffer = { samples(Array($0)) }
+        self.level = level
+        self.event = event
+    }
+
+    public init(
+        sampleBuffer: @escaping @Sendable (UnsafeBufferPointer<Float>) -> Void,
+        level: @escaping @Sendable (Float) -> Void = { _ in },
+        event: @escaping @Sendable (Event) -> Void = { _ in }
+    ) {
+        self.sampleBuffer = sampleBuffer
         self.level = level
         self.event = event
     }
