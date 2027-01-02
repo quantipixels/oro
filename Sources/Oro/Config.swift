@@ -86,6 +86,10 @@ enum Config {
         static let endSilence: TimeInterval = 0.3
         /// Minimum time between pill waveform updates; matches the bar animation duration.
         static let meterInterval: TimeInterval = 0.08
+        /// Minimum time between menu-bar wave step updates while listening.
+        static let menuMeterInterval: TimeInterval = 0.04
+        /// Highest step of the menu-bar wave animation (9 cached frames: 0...8).
+        static let menuWaveMaxStep = 8
         /// What a chunk's RMS is multiplied by for the level meters.
         static let levelGain: Float = 15
         /// How long the Settings level test runs before it stops by itself.
