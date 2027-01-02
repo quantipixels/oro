@@ -302,6 +302,7 @@ final class Paster {
                         stages.begin(.pasteConfirm)
                         let before = read.beforeCaret!
                         return self.confirmCaret(box, before: before, count: text.utf16.count,
+                                                 early: Config.Paste.directEarly,
                                                  caretLog: { caretLog = $0 }) { landed in
                             landed == true ? pasted() : keep(landed == nil ? "Couldn't confirm the paste" : "Paste didn't land")
                         }
@@ -529,12 +530,13 @@ final class Paster {
     }
 
     private func confirmCaret(_ focus: Focus, before: Int, count: Int,
+                              early: [TimeInterval] = Config.Paste.early,
                               caretLog: @escaping (String) -> Void, done: @escaping (Bool?) -> Void) {
         let expected = before + count
         let slack = Poll.cursorSlack(count: count)
         var lastAfter: Int?
         let deps = self.deps
-        poll.cursor(reaches: expected, tolerance: slack, early: Config.Paste.early, every: Config.Paste.step, times: Config.Paste.times,
+        poll.cursor(reaches: expected, tolerance: slack, early: early, every: Config.Paste.step, times: Config.Paste.times,
                     read: { got in
                         deps.readOffMain({ deps.readCaret(focus) as Any }) { raw in
                             let after = raw as? Int

@@ -13,7 +13,7 @@ if find Sources -name '*.swift' ! -path Sources/Oro/Design.swift ! -path Sources
   echo "Use a value from Design.swift or Brand.swift instead of the colour above." >&2
   exit 1
 fi
-swift build -c release
+swift build -c release -Xlinker -dead_strip
 # macOS draws a binary's controls by the SDK it says it was built with (see Package.swift).
 sdk=$(vtool -show-build .build/release/Oro | awk '$1 == "sdk" {print $2}')
 if ! [ "${sdk%%.*}" -ge 26 ]; then

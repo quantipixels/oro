@@ -97,7 +97,7 @@ final class Oro: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         hotkeyWatchdog?.invalidate()
         stopWaitingForClick()
-        outputMute.restore()
+        outputMute.restoreSync()
         send(.quit)  // finished takes still waiting their turn go to History
         history.flush()
     }
@@ -485,7 +485,7 @@ final class Oro: NSObject, NSApplicationDelegate {
         case .showSwitched(let name):
             if !settings.recordingHotkey { show(.switched(name), for: Design.Motion.flash) }
         case .startCues(let id):
-            NSSound(named: Brand.startSound)?.play()
+            Brand.playStartSound()
             DispatchQueue.main.asyncAfter(deadline: .now() + Design.Motion.tone) { [weak self] in
                 if self?.machine.listening == id { self?.outputMute.mute() }
             }
@@ -499,7 +499,7 @@ final class Oro: NSObject, NSApplicationDelegate {
         case .restoreSound:
             outputMute.restore()
         case .showWriting, .showLoading, .showKeeping:
-            NSSound(named: Brand.stopSound)?.play()
+            Brand.playStopSound()
             setModelIcon()
             rest(effect == .showKeeping ? .keeping : effect == .showLoading ? .loading : .writing)
         case .showPill(let pill):

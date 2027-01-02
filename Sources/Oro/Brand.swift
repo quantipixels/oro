@@ -21,9 +21,20 @@ enum Brand {
     static let downloadSymbol = "arrow.down.circle"
     static let errorSymbol = "exclamationmark.triangle"
 
-    // System sounds played when listening starts and stops.
+    // System sounds played when listening starts and stops (preloaded to avoid disk I/O per take).
     static let startSound = "Tink"
     static let stopSound = "Pop"
+    private static let startSoundEffect: NSSound? = NSSound(named: startSound)
+    private static let stopSoundEffect: NSSound? = NSSound(named: stopSound)
+
+    static func playStartSound() { play(startSoundEffect) }
+    static func playStopSound() { play(stopSoundEffect) }
+
+    private static func play(_ sound: NSSound?) {
+        guard let sound else { return }
+        if sound.isPlaying { sound.stop() }
+        sound.play()
+    }
 
     /// The five bars for the menu bar, in a 19×16 box: each one's left, top and height.
     private static let menuBars: [(x: CGFloat, y: CGFloat, height: CGFloat)] =
