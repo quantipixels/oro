@@ -459,7 +459,7 @@ struct TinyASRContext: Sendable, Equatable {
     }
 }
 
-private struct TinyASRWord: Decodable {
+private struct TinyASRWord: Decodable, Equatable {
     let text: String
     let join: Bool?
 }
@@ -470,15 +470,31 @@ private struct TinyASRModelHandle: @unchecked Sendable {
 
 /// Owns a loaded `tinyasr_models` handle and serializes all C FFI calls off Swift's cooperative pool.
 final class TinyASREngine: @unchecked Sendable {
+    private struct StreamingState {
+        let pointer: OpaquePointer
+        var jsonChunks: [String] = []
+        var pending: [Float] = []
+        var sanitizeScratch: [Float] = []
+        /// Avoids draining `tinyasr_file_next` before real speech arrives:
+        /// `libtinyasr` v10 can drop the opening clause if polled on leading silence.
+        var sawSpeech = false
+    }
+
+    private static let speechThreshold: Float = 0.005
+
     private let model: OpaquePointer
     private let queue: DispatchQueue
     private let leadSilence: [Float]
+    private let chunkSamples: Int
     private var sanitizeScratch: [Float] = []
+    private var sessions: [UInt64: StreamingState] = [:]
 
     private init(model: OpaquePointer, queue: DispatchQueue, leadSilenceSamples: Int) {
         self.model = model
         self.queue = queue
         self.leadSilence = leadSilenceSamples > 0 ? [Float](repeating: 0, count: leadSilenceSamples) : []
+        let chunkMs = Int(tinyasr_chunk_ms(model))
+        self.chunkSamples = chunkMs > 0 ? chunkMs * 16 : 5_120
     }
 
     /// Loads model weights and configures threads on the dedicated serial queue off Swift's cooperative pool.
@@ -512,7 +528,154 @@ final class TinyASREngine: @unchecked Sendable {
     }
 
     deinit {
+        for state in sessions.values {
+            tinyasr_file_free(state.pointer)
+        }
+        sessions.removeAll()
         tinyasr_free(model)
+    }
+
+    /// Starts an incremental multi-threaded `tinyasr_file` streaming session on the serial queue.
+    /// Uses `tinyasr_file_*` instead of `tinyasr_session_*` because `tinyasr_session_*` runs its
+    /// re-decode single-threaded (6x slower post-release on M-series) and regresses WER, while
+    /// `tinyasr_file_push` incrementally decodes ready windows across the thread pool with identical WER.
+    func startSession(
+        id: UInt64,
+        language: String = "en",
+        beam: UInt32 = 0,
+        context: TinyASRContext? = nil
+    ) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async { [self] in
+                guard !language.isEmpty else {
+                    continuation.resume(throwing: TinyASREngine.emptyLanguageError())
+                    return
+                }
+                if let existing = sessions.removeValue(forKey: id) {
+                    tinyasr_file_free(existing.pointer)
+                }
+                var errorBuffer = [CChar](repeating: 0, count: 512)
+                let file = language.withCString { langPtr in
+                    tinyasr_file_new(model, langPtr, beam, &errorBuffer, errorBuffer.count)
+                }
+                guard let file else {
+                    let reason = Self.string(from: errorBuffer)
+                    continuation.resume(throwing: TinyASRError.sessionFailed(reason.isEmpty ? "could not start streaming session" : reason))
+                    return
+                }
+                if let context {
+                    Self.applyContext(context, to: file)
+                }
+                if !leadSilence.isEmpty {
+                    leadSilence.withUnsafeBufferPointer { buffer in
+                        guard let base = buffer.baseAddress, !buffer.isEmpty else { return }
+                        tinyasr_file_push(file, base, buffer.count)
+                    }
+                }
+                sessions[id] = StreamingState(pointer: file)
+                continuation.resume()
+            }
+        }
+    }
+
+    /// Enqueues a chunk of 16 kHz mono PCM samples onto the serial queue for an active streaming session.
+    /// Buffers incoming samples into exact `tinyasr_chunk_ms` (320 ms / 5120-sample) frames before calling
+    /// `tinyasr_file_next`, preserving byte-for-byte parity with batch `tinyasr_file` decoding.
+    func pushSessionAudio(id: UInt64, _ samples: [Float]) {
+        guard !samples.isEmpty else { return }
+        queue.async { [self] in
+            guard var state = sessions[id] else { return }
+            let inspection = Self.inspectAudio(samples)
+            if inspection.needsSanitize {
+                Self.sanitize(samples, into: &state.sanitizeScratch)
+                state.pending.append(contentsOf: state.sanitizeScratch)
+            } else {
+                state.pending.append(contentsOf: samples)
+            }
+            var offset = 0
+            while state.pending.count - offset >= chunkSamples {
+                let end = offset + chunkSamples
+                if !state.sawSpeech {
+                    state.sawSpeech = state.pending[offset..<end].contains { abs($0) > Self.speechThreshold }
+                }
+                state.pending[offset..<end].withUnsafeBufferPointer { buffer in
+                    guard let base = buffer.baseAddress, !buffer.isEmpty else { return }
+                    tinyasr_file_push(state.pointer, base, buffer.count)
+                }
+                if state.sawSpeech {
+                    Self.drain(state.pointer, into: &state.jsonChunks)
+                }
+                offset = end
+            }
+            if offset > 0 {
+                state.pending.removeFirst(offset)
+            }
+            sessions[id] = state
+        }
+    }
+
+    /// Copies the buffer synchronously and enqueues it onto the serial queue for an active streaming session.
+    func pushSessionAudio(id: UInt64, _ samples: UnsafeBufferPointer<Float>) {
+        guard !samples.isEmpty else { return }
+        pushSessionAudio(id: id, Array(samples))
+    }
+
+    /// Finishes an active streaming session, frees its C handle, and returns the joined transcript.
+    func finishSession(id: UInt64, endSilenceSamples: Int = 0) async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async { [self] in
+                guard var state = sessions.removeValue(forKey: id) else {
+                    continuation.resume(throwing: TinyASRError.sessionFailed("streaming session not found"))
+                    return
+                }
+                defer { tinyasr_file_free(state.pointer) }
+
+                if !state.pending.isEmpty {
+                    state.pending.withUnsafeBufferPointer { buffer in
+                        guard let base = buffer.baseAddress, !buffer.isEmpty else { return }
+                        tinyasr_file_push(state.pointer, base, buffer.count)
+                    }
+                    state.pending.removeAll(keepingCapacity: false)
+                }
+
+                if endSilenceSamples > 0 {
+                    let silence = [Float](repeating: 0, count: endSilenceSamples)
+                    silence.withUnsafeBufferPointer { buffer in
+                        guard let base = buffer.baseAddress, !buffer.isEmpty else { return }
+                        tinyasr_file_push(state.pointer, base, buffer.count)
+                    }
+                    Self.drain(state.pointer, into: &state.jsonChunks)
+                }
+
+                tinyasr_file_finish(state.pointer)
+                Self.drain(state.pointer, into: &state.jsonChunks)
+                do {
+                    continuation.resume(returning: try Self.joinWords(from: state.jsonChunks))
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// Waits until all previously enqueued session work on the serial queue has completed.
+    func flushQueue() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            queue.async { continuation.resume() }
+        }
+    }
+
+    /// Frees any active streaming session for `id` so cancelled or abandoned takes never leak.
+    func cancelSession(id: UInt64) {
+        queue.async { [self] in
+            if let existing = sessions.removeValue(forKey: id) {
+                tinyasr_file_free(existing.pointer)
+            }
+        }
+    }
+
+    private static func emptyLanguageError() -> TinyASRError {
+        .sessionFailed("language code must not be empty")
     }
 
     /// Transcribes 16 kHz mono PCM samples off Swift's cooperative thread pool.

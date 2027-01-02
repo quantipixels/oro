@@ -398,10 +398,20 @@ struct Focus {
         }
     }
 
+    /// Warms `AXManualAccessibility` for `pid` (e.g. at key-down before the hold delay)
+    /// so Chromium/Electron apps expose their Accessibility tree before dictation ends.
+    static func warmWebContent(for pid: pid_t) {
+        DispatchQueue.global(qos: .userInteractive).async {
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, messagingTimeout)
+            exposeWebContent(app)
+        }
+    }
+
     /// Chrome and Electron apps (Slack, VS Code, Discord) hide their text boxes until asked.
     private static var answered = Answered()
     private static let answeredLock = NSLock()  // reads can run on two queues
-    private static func exposeWebContent(_ app: AXUIElement) {
+    static func exposeWebContent(_ app: AXUIElement) {
         var pid: pid_t = 0
         guard AXUIElementGetPid(app, &pid) == .success else { return }
         let started = startTime(of: pid)

@@ -468,9 +468,13 @@ final class Oro: NSObject, NSApplicationDelegate {
         case .create(let id):
             let take = Take(id: id)
             take.targetPid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            if let pid = take.targetPid { Focus.warmWebContent(for: pid) }
             takes[id] = take
         case .drop(let id):
-            _ = takes.removeValue(forKey: id)?.drainSamples()
+            if let take = takes.removeValue(forKey: id) {
+                take.detachStream()?.cancel()
+                _ = take.drainSamples()
+            }
         case .openMicrophone(let id):
             if let take = takes[id] { openMicrophone(for: take) }
         case .closeMicrophone:
@@ -504,6 +508,9 @@ final class Oro: NSObject, NSApplicationDelegate {
             // Rebuild the word spotter now if words.txt changed, so it's ready when you stop.
             // Detached, so it doesn't wait for the main thread to be free.
             Task.detached(priority: .userInitiated) { [speech, model = settings.model] in await speech.readWords(for: model) }
+            if machine.model == .ready, let take = takes[id] {
+                startStream(for: take)
+            }
         case .markReleased(let id):
             takes[id]?.released = Date()
             takes[id]?.releasedAt = ReleaseTail.releaseTime(
@@ -625,7 +632,11 @@ final class Oro: NSObject, NSApplicationDelegate {
             },
             event: { event in
                 switch event {
-                case .opening: take.stages.begin(.microphoneStart)
+                case .opening:
+                    if take.noteMicrophoneOpening() {
+                        take.detachStream()?.cancel()
+                    }
+                    take.stages.begin(.microphoneStart)
                 case .switched(let name):
                     DispatchQueue.main.async { self.send(.microphoneSwitched(id, name)) }
                 case .started: take.stages.end(.microphoneStart)
@@ -667,12 +678,40 @@ final class Oro: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Starts live streaming for `take` when the active backend supports it.
+    private func startStream(for take: Take) {
+        let languages = settings.languages
+        nonisolated(unsafe) let targetTake = take
+        Task.detached(priority: .userInitiated) { [speech] in
+            guard let session = try? await speech.startStream(languages: languages) else { return }
+            if !targetTake.attachStream(session) {
+                session.cancel()
+            }
+        }
+    }
+
     /// Writes what a released take said, after the takes spoken before it.
     private func transcribe(_ take: Take) {
+        let stream = take.detachStream()
         let rawSamples = take.drainSamples()
         let languages = settings.languages
         // A `@Sendable` job, so it runs off the main thread.
         transcriptions.add { [self] in
+            guard !rawSamples.isEmpty else {
+                stream?.cancel()
+                await send(.transcribed(take.id, .silence))
+                return
+            }
+            if let stream {
+                do {
+                    let text = try await stream.finish(mark: take.stages.mark)
+                    await send(.transcribed(take.id, text.isEmpty ? .silence : .text(text)))
+                    return
+                } catch {
+                    log("streaming transcription failed; falling back to batch: \(error.localizedDescription)")
+                    stream.cancel()
+                }
+            }
             let audio = take.stages.time(.trim) { trimSilence(rawSamples) }
             guard !audio.isEmpty else {
                 await send(.transcribed(take.id, .silence))
@@ -963,6 +1002,17 @@ if let file = HeadlessOro.path(after: "--transcribe", in: CommandLine.arguments)
 if let folder = HeadlessOro.path(after: "--bench", in: CommandLine.arguments) {
     do {
         print(try await Bench.run(folder: URL(fileURLWithPath: folder)))
+        exit(0)
+    } catch {
+        note("bench failed: \(error.localizedDescription)")
+        exit(1)
+    }
+}
+
+// `Oro --bench-stream folder` times live streaming post-release `finish()` latency and WER.
+if let folder = HeadlessOro.path(after: "--bench-stream", in: CommandLine.arguments) {
+    do {
+        print(try await Bench.run(folder: URL(fileURLWithPath: folder), streaming: true))
         exit(0)
     } catch {
         note("bench failed: \(error.localizedDescription)")

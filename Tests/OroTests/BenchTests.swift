@@ -46,7 +46,7 @@ final class BenchTests: XCTestCase {
 
     /// Not taking these as the command line opens the app, which saves its settings.
     func testSettingsCanFollowTheCommandLinePath() {
-        for option in ["--transcribe", "--bench"] {
+        for option in ["--transcribe", "--bench", "--bench-stream"] {
             XCTAssertEqual(HeadlessOro.path(after: option, in: ["Oro", option, "a"]), "a")
             XCTAssertEqual(HeadlessOro.path(after: option, in: ["Oro", option, "a", "-model", "v2"]), "a")
             XCTAssertNil(HeadlessOro.path(after: option, in: ["Oro", option]))

@@ -32,6 +32,7 @@ public actor Speech {
     private var spotter: Spotter?
     private var building: Task<Spotter?, Never>?
     private var listening: Bool
+    private var nextStreamID: UInt64 = 0
     let spotterModels = SharedLoad<[String], CtcModels>()  // a changed word list only needs a new session
     private let wordsFile: URL
     private let endSilence: Int
@@ -104,6 +105,32 @@ public actor Speech {
         return words.apply(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
+    /// Starts a live streaming recognition session if the loaded backend supports it.
+    /// Returns `nil` when the active backend only supports batch transcription.
+    public func startStream(languages: [SpokenLanguage] = []) async throws -> StreamSession? {
+        guard let backend, let streaming = backend.stream else { return nil }
+        _ = reloadWordsIfChanged()
+        let snapshotWords = words
+        let contextTerms = snapshotWords.terms.keys.sorted()
+        nextStreamID &+= 1
+        let id = nextStreamID
+        let language = languages.first?.rawValue ?? "en"
+        let trailingSilence = endSilence
+        try await streaming.start(id, language, contextTerms)
+        return StreamSession(
+            id: id,
+            push: { samples in streaming.push(id, samples) },
+            flush: streaming.flush,
+            finish: { mark in
+                let text = try await streaming.finish(id, trailingSilence, mark)
+                mark(.wordFixes, true)
+                defer { mark(.wordFixes, false) }
+                return snapshotWords.apply(text.trimmingCharacters(in: .whitespacesAndNewlines))
+            },
+            cancel: { streaming.cancel(id) }
+        )
+    }
+
     /// Rereads words.txt if it changed and, when `model` can use one, builds the
     /// word spotter, so it's ready before the next write.
     public func readWords(for model: SpeechModel) async {
@@ -123,11 +150,7 @@ public actor Speech {
         building = nil
     }
 
-    /// Rereads words.txt when it has changed, and builds the word spotter when
-    /// `spots` and listening for words is on. A spotter that fails to build is
-    /// skipped: dictation still works, only without the boost.
-    /// Concurrent callers share one build instead of loading the helper model twice.
-    private func currentSpotter(spots: Bool) async -> Spotter? {
+    private func reloadWordsIfChanged() -> Bool {
         let modified = try? FileManager.default.attributesOfItem(atPath: wordsFile.path)[.modificationDate] as? Date
         let changed = modified != wordsLoaded
         if changed {
@@ -135,6 +158,15 @@ public actor Speech {
             wordsLoaded = modified
             forgetSpotter()
         }
+        return changed
+    }
+
+    /// Rereads words.txt when it has changed, and builds the word spotter when
+    /// `spots` and listening for words is on. A spotter that fails to build is
+    /// skipped: dictation still works, only without the boost.
+    /// Concurrent callers share one build instead of loading the helper model twice.
+    private func currentSpotter(spots: Bool) async -> Spotter? {
+        let changed = reloadWordsIfChanged()
         guard spots, listening, !words.terms.isEmpty else {
             if changed { spotterModels.drop() }
             return nil
