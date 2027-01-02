@@ -127,9 +127,7 @@ final class OverlayModel: ObservableObject {
     }
 
     @Published private(set) var phase = Phase.listening
-    /// Updated in place without publishing so `OverlayView` doesn't re-diff on every meter tick;
-    /// `StrokesView`'s `TimelineView` reads interpolated levels while `moving` is true.
-    private(set) var levels = [CGFloat](repeating: 0, count: Stroke.count)
+    @Published private(set) var levels = [CGFloat](repeating: 0, count: Stroke.count)
     /// Whether the strokes are on their way somewhere.
     @Published private(set) var moving = false
     @Published var shown = false
@@ -174,16 +172,14 @@ final class OverlayModel: ObservableObject {
         phase = new
     }
 
-    /// Adds a level to the wave without broadcasting `objectWillChange` on every meter tick.
+    /// Adds a level to the wave. Every change here redraws the pill, so one that couldn't be seen isn't made.
     func push(_ level: CGFloat, now: Date = Date()) {
-        guard shown, !(level == levels.last && levels.allSatisfy { $0 == level }) else { return }
+        let next = Array(levels.dropFirst()) + [level]
+        guard shown, next != levels else { return }
         let t = CGFloat(min(1, max(0, now.timeIntervalSince(levelsSet) / Design.Motion.level)))
-        for i in levels.indices {
-            earlierLevels[i] += (levels[i] - earlierLevels[i]) * t
-        }
+        earlierLevels = zip(earlierLevels, levels).map { $0 + ($1 - $0) * t }
         levelsSet = now
-        levels.removeFirst()
-        levels.append(level)
+        levels = next
         keepMoving(for: max(Design.Motion.level, morph.started.addingTimeInterval(Design.Motion.morph).timeIntervalSince(now)))
     }
 

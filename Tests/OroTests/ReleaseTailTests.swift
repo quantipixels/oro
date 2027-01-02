@@ -72,4 +72,17 @@ final class ReleaseTailTests: XCTestCase {
             XCTAssertEqual(delay, expected, accuracy: 0.000_001, "\(late)")
         }
     }
+
+    func testUnalignedSampleRateDropDoesNotTrap() {
+        var tail = ReleaseTail(rule: rule)
+        // Two 2048-sample 48 kHz buffers leave count = 256 (frame = 480).
+        let hiRate = [Float](repeating: 0.3, count: 2048)
+        hiRate.withUnsafeBufferPointer { tail.hear($0, rate: 48_000, from: 10.0) }
+        hiRate.withUnsafeBufferPointer { tail.hear($0, rate: 48_000, from: 10.0 + 2048.0 / 48_000) }
+        // Dropping to 16 kHz makes frame = 160 < count (256); must flush without trapping.
+        let loRate = [Float](repeating: 0.0, count: 4000)
+        let start = 10.0 + 4096.0 / 48_000
+        loRate.withUnsafeBufferPointer { tail.hear($0, rate: 16_000, from: start) }
+        XCTAssertTrue(tail.heard(through: start + 0.2))
+    }
 }

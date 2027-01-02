@@ -46,7 +46,7 @@ public struct ReleaseTail: Sendable {
         guard total > 0, let base = samples.baseAddress else { return }
         var offset = 0
         while offset < total {
-            let take = min(frame - count, total - offset)
+            let take = min(max(1, frame - count), total - offset)
             var chunkSum: Float = 0
             vDSP_svesq(base + offset, 1, &chunkSum, vDSP_Length(take))
             sum += chunkSum

@@ -136,7 +136,11 @@ final class Oro: NSObject, NSApplicationDelegate {
         settings.$showPill.sink { [weak self] in self?.overlay.enabled = $0 }.store(in: &watchers)
         settings.$pasteOnLateClick.dropFirst().sink { [weak self] in if !$0 { _ = self?.cancelWaitingForClick() } }.store(in: &watchers)
         // Sent before the setting changes, so a press this ends is released under its own mode.
-        settings.$mode.sink { [weak self] in self?.hotkeys.setToggle($0 == .toggle) }.store(in: &watchers)
+        settings.$mode.sink { [weak self] mode in
+            guard let self else { return }
+            self.hotkeys.setToggle(mode == .toggle)
+            if !self.hotkeys.isWatching { self.startHotkeys() }
+        }.store(in: &watchers)
         settings.$holdDelay.sink { [weak self] in self?.hotkeys.delay = $0 }.store(in: &watchers)
         settings.$listenForWords.sink { [weak self] on in
             guard let self else { return }
@@ -418,7 +422,10 @@ final class Oro: NSObject, NSApplicationDelegate {
             self.removeHotkeyEscapeMonitor()
             self.settings.recordingHotkey = false
             self.hotkeyRecordingEnded()
-            if let key { self.settings.hotkey = key }
+            if let key {
+                self.settings.hotkey = key
+                if !self.hotkeys.isWatching { self.startHotkeys() }
+            }
         }
     }
 
@@ -448,10 +455,15 @@ final class Oro: NSObject, NSApplicationDelegate {
     /// `stages` are those of the paste that just ended, kept if its text goes on waiting for a click.
     private func send(_ event: DictationMachine.Event, stages: Stages = Stages()) {
         let asking = pending.isWaiting || settings.recordingHotkey
-        for effect in machine.handle(event, pillAsking: asking) { perform(effect, stages: stages) }
+        let effects = machine.handle(event, pillAsking: asking)
+        let playStopAfterRestore = effects.contains(.restoreSound)
+            && effects.contains { $0 == .showWriting || $0 == .showLoading || $0 == .showKeeping }
+        for effect in effects {
+            perform(effect, stages: stages, playStopAfterRestore: playStopAfterRestore)
+        }
     }
 
-    private func perform(_ effect: DictationMachine.Effect, stages: Stages) {
+    private func perform(_ effect: DictationMachine.Effect, stages: Stages, playStopAfterRestore: Bool) {
         switch effect {
         case .create(let id):
             let take = Take(id: id)
@@ -497,9 +509,13 @@ final class Oro: NSObject, NSApplicationDelegate {
             takes[id]?.releasedAt = ReleaseTail.releaseTime(
                 event: hotkeys.eventTime, now: ProcessInfo.processInfo.systemUptime)
         case .restoreSound:
-            outputMute.restore()
+            if playStopAfterRestore {
+                outputMute.restore { Brand.playStopSound() }
+            } else {
+                outputMute.restore()
+            }
         case .showWriting, .showLoading, .showKeeping:
-            Brand.playStopSound()
+            if !playStopAfterRestore { Brand.playStopSound() }
             setModelIcon()
             rest(effect == .showKeeping ? .keeping : effect == .showLoading ? .loading : .writing)
         case .showPill(let pill):

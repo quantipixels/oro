@@ -27,8 +27,15 @@ final class OutputMute: @unchecked Sendable {
         }
     }
 
-    func restore() {
-        queue.async { [self] in restoreLocked() }
+    func restore(completion: (@MainActor @Sendable () -> Void)? = nil) {
+        queue.async { [self] in
+            restoreLocked()
+            if let completion {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { completion() }
+                }
+            }
+        }
     }
 
     /// Blocks until mute is restored; used only during app termination.
