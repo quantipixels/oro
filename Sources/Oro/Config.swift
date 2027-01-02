@@ -116,6 +116,8 @@ enum Config {
     enum Paste {
         /// Early looks at the cursor, for quick apps, in time since the text went in.
         static let early: [TimeInterval] = [0.02, 0.05, 0.1]
+        /// Synchronous native AX inserts check the cursor immediately before falling back to `early`.
+        static let directEarly: [TimeInterval] = [0] + early
         /// Then the wait before each further look, and how many there are before giving up.
         static let step: TimeInterval = 0.15
         static let times = 4

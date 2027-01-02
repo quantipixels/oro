@@ -488,7 +488,7 @@ final class TinyASREngine: @unchecked Sendable {
         queueLabel: String = "OroSpeech.tinyAsr",
         leadSilenceSamples: Int = TinyASR.leadSilenceSamples
     ) async throws -> TinyASREngine {
-        let queue = DispatchQueue(label: queueLabel, qos: .userInitiated)
+        let queue = DispatchQueue(label: queueLabel, qos: .userInteractive)
         let clampedLeadSilence = max(0, leadSilenceSamples)
         let handle: TinyASRModelHandle = try await withCheckedThrowingContinuation { continuation in
             queue.async {

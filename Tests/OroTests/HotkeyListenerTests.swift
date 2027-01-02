@@ -237,6 +237,7 @@ final class HotkeyListenerTests: XCTestCase {
 
     /// Stand-ins for the two taps: plain ports, so that nothing is asked of macOS.
     func testARefusedOrDeadListeningTapIsSaidOnceAndMadeAgain() {
+        listener.setToggle(true)
         let events = log()
         var refused = true
         var watchers: [CFMachPort] = []
@@ -265,10 +266,11 @@ final class HotkeyListenerTests: XCTestCase {
         XCTAssertTrue(listener.isWatching)
         XCTAssertEqual(watchers.count, 2)
         XCTAssertEqual(said, [false, true, false, true])
-        XCTAssertEqual(events(), ["press"])  // the press held throughout was not touched
+        XCTAssertEqual(events(), ["touch"])  // the toggle tap in progress throughout was not touched
     }
 
     func testAWatcherThatStaysOffIsNeverSaidToBeBack() {
+        listener.setToggle(true)
         var said: [String] = []
         var watcher: CFMachPort?
         listener.isEnabled = { $0 !== watcher }
@@ -285,6 +287,7 @@ final class HotkeyListenerTests: XCTestCase {
     }
 
     func testAWatcherSwitchedOffIsSwitchedBackOn() {
+        listener.setToggle(true)
         var off: [CFMachPort] = []
         var watchers: [CFMachPort] = []
         var said: [String] = []
@@ -332,6 +335,7 @@ final class HotkeyListenerTests: XCTestCase {
     }
 
     func testRestartMakesFreshTapsEvenWhenTheOldOnesSayTheyAreOn() {
+        listener.setToggle(true)
         var taps: [CFMachPort] = []
         var watchers: [CFMachPort] = []
         listener.isEnabled = { CFMachPortIsValid($0) }
@@ -372,5 +376,26 @@ final class HotkeyListenerTests: XCTestCase {
         listener.onRelease = { events.append("release") }
         send(.flagsChanged, key: 61, flags: .maskAlternate)
         XCTAssertEqual(events, ["press", "release"])
+    }
+
+    func testHoldModeDoesNotCreateWatcherTap() {
+        var watcherCalls = 0
+        listener.isEnabled = { CFMachPortIsValid($0) }
+        listener.makeTap = { options, _, _, _ in
+            if options == .listenOnly { watcherCalls += 1 }
+            return CFMachPortCreate(nil, { _, _, _, _ in }, nil, nil)!
+        }
+        XCTAssertTrue(listener.start())
+        XCTAssertTrue(listener.isRunning)
+        XCTAssertTrue(listener.isWatching)
+        XCTAssertEqual(watcherCalls, 0)
+
+        listener.setToggle(true)
+        XCTAssertEqual(watcherCalls, 1)
+        XCTAssertTrue(listener.isWatching)
+
+        listener.setToggle(false)
+        XCTAssertEqual(watcherCalls, 1)
+        XCTAssertTrue(listener.isWatching)
     }
 }

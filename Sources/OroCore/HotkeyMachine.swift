@@ -82,6 +82,7 @@ public struct HotkeyMachine {
     public var delay: TimeInterval
     private let modifierCodes: Set<UInt16>
     private var toggle = false
+    public var isToggle: Bool { toggle }
     private var escapeTaken = false
     public private(set) var isRecording = false
     private var pendingModifier: UInt16?

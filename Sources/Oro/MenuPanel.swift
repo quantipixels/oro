@@ -84,7 +84,10 @@ final class MenuPanel {
         // Async, as `objectWillChange` comes before the change.
         watcher = changes.merge(with: NotificationCenter.default.publisher(for: AudioHardware.changed).map { _ in })
             .receive(on: DispatchQueue.main)
-            .sink { [weak model] in model?.state = read() }
+            .sink { [weak self, weak model] in
+                guard let self, self.isOpen, let model else { return }
+                model.state = read()
+            }
         screen.present(model)
     }
 

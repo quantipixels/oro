@@ -46,6 +46,7 @@ final class Updater: ObservableObject {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: check)
         let timer = Timer(timeInterval: 24 * 60 * 60, repeats: true) { _ in check() }
+        timer.tolerance = 60 * 60
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
