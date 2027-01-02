@@ -5,7 +5,7 @@
 - Source: https://github.com/dkaraush/tinyasr
 - Pinned commit: `c2e03f26442ab2e4b9e14c3919a85eede2f86d84`
 - License: Apache License 2.0 (full text [below](#apache-license-20))
-- Built as: `MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --release --features c-api` -> `Vendor/CTinyASR.xcframework`
+- Built as: `MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --release --features c-api` -> `CTinyASR.xcframework` (distributed via the `tinyasr-c2e03f2` GitHub release; rebuild locally with `scripts/build-tinyasr-xcframework.sh`)
 
 ### Model files (not committed to git)
 
