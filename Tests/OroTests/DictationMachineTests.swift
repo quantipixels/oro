@@ -224,9 +224,9 @@ final class DictationMachineTests: XCTestCase {
     func testMicrophoneNotAllowed() {
         XCTAssertEqual(send(.keyDown(micAllowed: false)), [])
         let denied = DictationMachine.Event.pressed(toggle: false, micAllowed: false)
-        XCTAssertEqual(send(denied), [.stopWaitingForClick, .flash(.microphoneNotAllowed), .openGeneralSettings])
+        XCTAssertEqual(send(denied), [.stopWaitingForClick, .flash(.microphoneNotAllowed), .openPermissionsSettings])
         _ = send(down)  // permission taken away during the hold delay
-        XCTAssertEqual(send(denied), [.stopWaitingForClick, .closeMicrophone, .drop(1), .flash(.microphoneNotAllowed), .openGeneralSettings])
+        XCTAssertEqual(send(denied), [.stopWaitingForClick, .closeMicrophone, .drop(1), .flash(.microphoneNotAllowed), .openPermissionsSettings])
         XCTAssertFalse(machine.isBusy)
     }
 
@@ -356,13 +356,23 @@ final class DictationMachineTests: XCTestCase {
         XCTAssertEqual(send(.targetRead(1, editable: false)).first, .paste(1, "hi"))
     }
 
-    func testATakeReleasedBeforeTheSecondReadDoesNotWaitForIt() {
+    func testATakeReleasedBeforeTheSecondReadKeepsRetryAliveWhileTranscribing() {
         _ = send(press)
         _ = send(.targetRead(1, editable: false))
         _ = send(release)
-        XCTAssertEqual(send(.targetRetryDue(1)), [])
+        XCTAssertEqual(send(.targetRetryDue(1)), [.readTarget(1)])
         close(1)
-        XCTAssertEqual(send(.transcribed(1, .text("hi"))).first, .paste(1, "hi"))
+        XCTAssertEqual(send(.transcribed(1, .text("hi"))), [.awaitTarget(1)])
+        XCTAssertEqual(send(.targetRead(1, editable: true)).first, .paste(1, "hi"))
+    }
+
+    func testChromiumRetryWhenTranscriptionFinishesFirstDeliversImmediately() {
+        _ = send(press)
+        XCTAssertEqual(send(.targetRead(1, editable: false)), [.retryTarget(1)])
+        _ = send(release)
+        close(1)
+        XCTAssertEqual(send(.transcribed(1, .text("hi"))), [.awaitTarget(1)])
+        XCTAssertEqual(send(.targetRetryDue(1)), [.paste(1, "hi"), .remember("hi"), .drop(1)])
     }
 
     // MARK: Older takes and the pill
@@ -565,7 +575,7 @@ final class DictationMachineTests: XCTestCase {
         dictateWaiting(1)
         XCTAssertEqual(send(.model(.missing)), [.flash(.keptWithoutModel(missing: true))])
         XCTAssertEqual(send(down), [])
-        XCTAssertEqual(send(press), [.openSpeechSettings])
+        XCTAssertEqual(send(press), [.openModelSettings])
         XCTAssertEqual(send(.model(.loading)), [])  // another model chosen, while the notice is up
         XCTAssertEqual(send(.pillFreed), [.showPill(.loading)])
         XCTAssertEqual(send(.model(.ready)), [.showPill(.writing), .transcribe(1)])

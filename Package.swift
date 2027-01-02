@@ -10,7 +10,7 @@ let stamp: [LinkerSetting] = {
     xcrun.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
     xcrun.arguments = ["--sdk", "macosx", "--show-sdk-path"]
     xcrun.standardOutput = out
-    try! xcrun.run()
+    guard (try? xcrun.run()) != nil else { return [] }
     let path = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         .trimmingCharacters(in: .whitespacesAndNewlines)
     xcrun.waitUntilExit()
@@ -32,7 +32,11 @@ let package = Package(
         .target(name: "OroCore", swiftSettings: [.swiftLanguageMode(.v6)]),
         // The microphone. No FluidAudio: logging, levels and samples leave through closures.
         .target(name: "OroMac", dependencies: ["OroObjC", "OroCore"], swiftSettings: [.swiftLanguageMode(.v6)]),
-        .binaryTarget(name: "CTinyASR", path: "Vendor/CTinyASR.xcframework"),
+        .binaryTarget(
+            name: "CTinyASR",
+            url: "https://github.com/quantipixels/oro/releases/download/tinyasr-c2e03f2/CTinyASR.xcframework.zip",
+            checksum: "ce634e12f5bdecee4a633e178240878dbf4bf5117e71bbfbd07dc80ff58180e6"
+        ),
         // Recorded audio to written text. The only target that imports FluidAudio and CTinyASR.
         .target(
             name: "OroSpeech",

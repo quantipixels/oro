@@ -167,3 +167,11 @@ func copyToClipboard(_ text: String) {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(text, forType: .string)
 }
+
+/// Copies dictated text for a paste, tagged with `org.nspasteboard.TransientType` only
+/// so clipboard managers skip it while History's manual Copy remains untagged.
+func copyTransientToClipboard(_ text: String, to board: NSPasteboard = .general) {
+    board.clearContents()
+    board.setString(text, forType: .string)
+    board.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+}

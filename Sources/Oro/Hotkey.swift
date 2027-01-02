@@ -40,14 +40,20 @@ private let lateKeyDown: UInt64 = 50_000_000
 final class HotkeyListener {
     var hotkey: Hotkey {
         get { machine.hotkey }
-        set { machine.hotkey = newValue }
+        set {
+            machine.hotkey = newValue
+            if tap != nil { keepWatching() }
+        }
     }
     var delay: TimeInterval {
         get { machine.delay }
         set { machine.delay = newValue }
     }
     /// Changing the mode ends any press, through the callbacks.
-    func setToggle(_ toggle: Bool) { perform(machine.handle(.mode(toggle: toggle))) }
+    func setToggle(_ toggle: Bool) {
+        perform(machine.handle(.mode(toggle: toggle)))
+        if tap != nil { keepWatching() }
+    }
     /// The key went down and may start a press. Followed by `onPress` if it is held through the delay
     /// (a toggle tap: released cleanly), or by `onAbandon` if not.
     var onTouch: () -> Void = {}
@@ -77,7 +83,7 @@ final class HotkeyListener {
     var isEnabled: (CFMachPort) -> Bool = { CFMachPortIsValid($0) && CGEvent.tapIsEnabled(tap: $0) }
     var switchOn: (CFMachPort) -> Void = { CGEvent.tapEnable(tap: $0, enable: true) }
     var report: (String) -> Void = log
-    private static let replayed: Int64 = 0x0D0  // marks keys Oro sends back, so the tap lets them through
+    static let syntheticEventTag: Int64 = 0x0D0  // marks synthetic events Oro sends, so the tap lets them through
 
     init(hotkey: Hotkey) {
         machine = HotkeyMachine(hotkey: hotkey, modifierCodes: Set(modifierKeys.keys), delay: 0.3)
@@ -85,8 +91,10 @@ final class HotkeyListener {
 
     /// The tap exists and macOS has not switched it off.
     var isRunning: Bool { tap.map(isEnabled) ?? false }
-    /// The listening tap is there too.
-    var isWatching: Bool { watcher.map(isEnabled) ?? false }
+    /// The click/scroll watcher is only needed for lone-modifier toggle mode.
+    private var needsWatcher: Bool { machine.isToggle && modifierKeys[machine.hotkey.keyCode] != nil }
+    /// The listening tap is there when needed, or not required in the current mode.
+    var isWatching: Bool { needsWatcher ? (watcher.map(isEnabled) ?? false) : true }
 
     /// Removes a dead tap, so `start()` can make a fresh one without leaving two.
     func stop() {
@@ -125,6 +133,15 @@ final class HotkeyListener {
     /// Without the listening tap the hotkey still works, but a modifier used with the mouse can count as a toggle tap.
     /// Nothing here touches the machine, so a press in progress carries on.
     private func keepWatching() {
+        guard needsWatcher else {
+            if let watcher {
+                CGEvent.tapEnable(tap: watcher, enable: false)
+                CFMachPortInvalidate(watcher)
+                self.watcher = nil
+            }
+            noteWatching(true)
+            return
+        }
         if let watcher {
             // A tap only switched off is switched back on, so that its callback still hears of the gap.
             if !isEnabled(watcher), CFMachPortIsValid(watcher) { switchOn(watcher) }
@@ -180,7 +197,7 @@ final class HotkeyListener {
             catchUp()
             return pass
         }
-        if event.getIntegerValueField(.eventSourceUserData) == Self.replayed { return pass }
+        if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticEventTag { return pass }
         handling = event
         defer { handling = nil }
         let kind: HotkeyMachine.KeyEvent.Kind
@@ -276,7 +293,7 @@ final class HotkeyListener {
         let events = events.compactMap { $0 }
         DispatchQueue.main.async {
             for event in events {
-                event.setIntegerValueField(.eventSourceUserData, value: Self.replayed)
+                event.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventTag)
                 event.post(tap: .cgSessionEventTap)
             }
         }

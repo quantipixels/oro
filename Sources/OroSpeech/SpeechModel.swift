@@ -28,7 +28,7 @@ public enum SpeechModel: String, CaseIterable, Identifiable, Sendable {
         case .v3: return "25 languages · 461 MB"
         case .v2: return "English only, a little more accurate · 443 MB"
         case .cohere2Nano: return "14 languages, drops fillers · 435 MB"
-        case .tinyAsr: return "English · 39 MB, built-in"
+        case .tinyAsr: return "English · 39 MB"
         }
     }
 
@@ -39,9 +39,8 @@ public enum SpeechModel: String, CaseIterable, Identifiable, Sendable {
         case .cohere2Nano:
             return MLModelConfigurationUtils.defaultModelsDirectory(for: CohereAsrConfig.Model.transcribe2Nano.repo)
         case .tinyAsr:
-            return (try? TinyASR.resolve().directory)
-                ?? TinyASR.defaultBundleDirectory()
-                ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/\(TinyASR.bundleSubdirectory)", isDirectory: true)
+            return TinyASR.defaultCacheDirectory()
+                ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Oro/tinyasr", isDirectory: true)
         }
     }
 
@@ -56,8 +55,7 @@ public enum SpeechModel: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The set a download fetches now, or the one Oro fetched before FluidAudio 0.18.8,
-    /// which the library still loads.
+    /// True when the full current Cohere Nano model set is present on disk.
     static func cohereModelsExist(in directory: URL) -> Bool {
         typealias Names = ModelNames.CohereTranscribe
         let exists = { FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path) }
@@ -65,7 +63,7 @@ public enum SpeechModel: String, CaseIterable, Identifiable, Sendable {
         if exists(Names.decoderCacheExternalV5Int8CompiledFile), !exists(Names.crossKVCompiledFile) { return false }
         let current = Names.requiredModelsNanoWithWordTimestamps
             .subtracting([Names.alignmentHeadCompiledFile, Names.alignmentTokenizer])
-        return current.allSatisfy(exists) || Names.requiredModels.allSatisfy(exists)
+        return current.allSatisfy(exists)
     }
 
     /// Maps Oro's chosen languages to a single Cohere language, or `nil` for auto-detection.
@@ -117,7 +115,7 @@ public enum SpeechModel: String, CaseIterable, Identifiable, Sendable {
                 }
             )
         case .tinyAsr:
-            throw TinyASRError.notDownloadable
+            try await TinyASR.download(progress: progress)
         }
     }
 
@@ -136,7 +134,7 @@ public enum SpeechModel: String, CaseIterable, Identifiable, Sendable {
             return .cohere(CoherePipeline(), models)
         case .tinyAsr:
             let files = try TinyASR.resolve(override: tinyAsrDirectory)
-            let engine = try TinyASREngine(modelURL: files.model, vadURL: files.vad, queueLabel: tinyAsrQueueLabel)
+            let engine = try await TinyASREngine.load(modelURL: files.model, vadURL: files.vad, queueLabel: tinyAsrQueueLabel)
             return .tinyAsr(engine)
         }
     }

@@ -266,8 +266,14 @@ struct ModelPage: View {
     }
 
     private var wordsNote: String {
-        if !settings.model.supportsWordSpotter { return "Only available with Parakeet models; your word fixes still apply." }
-        return settings.spotterDownloading ? "Downloading the helper model…" : "Spells names from your word list. 100 MB download."
+        switch settings.model {
+        case .tinyAsr:
+            return "Word fixes and context biasing from your word list are always on. Acoustic spotting is Parakeet-only (100 MB download)."
+        case .cohere2Nano:
+            return "Word fixes from your word list still apply. Acoustic spotting is Parakeet-only (100 MB download)."
+        case .v3, .v2:
+            return settings.spotterDownloading ? "Downloading the helper model…" : "Spells names from your word list. 100 MB download."
+        }
     }
 
     private var languageNote: String {

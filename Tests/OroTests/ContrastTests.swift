@@ -2,11 +2,10 @@ import AppKit
 import XCTest
 @testable import Oro
 
-/// WCAG 2.x contrast of rose text, icons and status dots on Oro's windows.
+/// WCAG 2.x contrast of text, icons and status dots on Oro's windows, pill and panel.
 /// The numbers below are fixed here on purpose, so a change to the app's
-/// colours has to be a change to these tests too. They measure against the ends
-/// of the old rose-to-plum window wash, which are darker than today's solid
-/// windows in light and lighter in dark, so passing here passes there.
+/// colours has to be a change to these tests too. They measure against the
+/// solid light window background (`#F5F5F7` in `Design.Colour.windowFill`).
 final class ContrastTests: XCTestCase {
     typealias RGB = (r: Double, g: Double, b: Double)
 
@@ -18,10 +17,8 @@ final class ContrastTests: XCTestCase {
     private func ratio(_ a: Double, _ b: Double) -> Double { (max(a, b) + 0.05) / (min(a, b) + 0.05) }
     private func ratio(_ a: RGB, _ b: RGB) -> Double { ratio(luminance(a), luminance(b)) }
 
-    private let lightTop: RGB = (252, 228, 237)
-    private let lightBottom: RGB = (225, 215, 222)
-    private let oldRose: RGB = (240, 108, 155)   // #F06C9B
-    private let newRose: RGB = (176, 18, 74)     // #B0124A
+    private let lightWindow: RGB = (0xF5, 0xF5, 0xF7)
+    private let brandRose: RGB = (240, 108, 155)   // #F06C9B
 
     private func resolved(_ color: NSColor, dark: Bool) -> RGB {
         var out: RGB = (0, 0, 0)
@@ -102,25 +99,19 @@ final class ContrastTests: XCTestCase {
         }
     }
 
-    func testWindowRosePassesTextContrastOnBothLightEnds() {
-        XCTAssertGreaterThanOrEqual(ratio(newRose, lightTop), 4.6)
-        XCTAssertGreaterThanOrEqual(ratio(newRose, lightBottom), 4.6)
-    }
-
     func testTheMenuBarRoseIsUnchanged() {
         // The app's rose is 0.94, 0.42, 0.61, which is #F06C9B to within one step a channel.
-        XCTAssertTrue(near(resolved(Brand.accent, dark: false), oldRose))
+        XCTAssertTrue(near(resolved(Brand.accent, dark: false), brandRose))
     }
 
-    func testStatusRingsReachThreeToOneOnBothLightEnds() {
+    func testStatusRingsReachThreeToOneOnLightWindow() {
         let rings: [(Status, RGB)] = [
-            (.listening, (176, 18, 74)), (.writing, (0x6E, 0x6E, 0x73)), (.downloading, (0x0E, 0x6E, 0x96)),
+            (.writing, (0x6E, 0x6E, 0x73)), (.downloading, (0x0E, 0x6E, 0x96)),
             (.attention, (0xA8, 0x52, 0x00)), (.failed, (0xC0, 0x26, 0x1E)), (.done, (0x1F, 0x7A, 0x34)),
         ]
         for (status, expected) in rings {
             XCTAssertTrue(resolved(status.lightRing, dark: false) == expected, "\(status) ring matches the tested value")
-            XCTAssertGreaterThanOrEqual(ratio(expected, lightTop), 3, "\(status) on the top")
-            XCTAssertGreaterThanOrEqual(ratio(expected, lightBottom), 3, "\(status) on the bottom")
+            XCTAssertGreaterThanOrEqual(ratio(expected, lightWindow), 3, "\(status) on the light window")
         }
     }
 }

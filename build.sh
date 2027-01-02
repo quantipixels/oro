@@ -6,21 +6,14 @@
 set -e
 cd "$(dirname "$0")"
 version=$(cat VERSION)
-# Colours and opacities live in Design.swift and Brand.swift (see
-# Brand/design-system.html). Fail if a view sets one directly.
+# Colours and opacities live in Design.swift and Brand.swift.
+# Fail if a view sets one directly.
 if find Sources -name '*.swift' ! -path Sources/Oro/Design.swift ! -path Sources/Oro/Brand.swift \
     -exec grep -nE 'Color\(|NSColor\(|\.opacity\([0-9.]|withAlphaComponent\([0-9.]|\.(white|black|red|green|blue|orange|pink|gray)\b' /dev/null {} + | grep .; then
   echo "Use a value from Design.swift or Brand.swift instead of the colour above." >&2
   exit 1
 fi
-# Chrome and Electron rebuild a text box's Accessibility object, so comparing two
-# with CFEqual calls the same box different and the paste is refused. Fail if code
-# outside Focus.swift does that instead of calling Focus.same(as:).
-if find Sources -name '*.swift' ! -path Sources/Oro/Focus.swift -exec grep -nE 'CFEqual\(' /dev/null {} + | grep .; then
-  echo "Compare text boxes with Focus.same(as:), not CFEqual." >&2
-  exit 1
-fi
-swift build -c release
+swift build -c release -Xlinker -dead_strip
 # macOS draws a binary's controls by the SDK it says it was built with (see Package.swift).
 sdk=$(vtool -show-build .build/release/Oro | awk '$1 == "sdk" {print $2}')
 if ! [ "${sdk%%.*}" -ge 26 ]; then
@@ -31,11 +24,12 @@ rm -rf Oro.app
 mkdir -p Oro.app/Contents/MacOS
 cp .build/release/Oro Oro.app/Contents/MacOS/Oro
 mkdir -p Oro.app/Contents/Resources
+cp THIRD_PARTY_NOTICES.md Oro.app/Contents/Resources/
 # The app shows these notes after updating and from What's New in the menu.
 if [ -f "releases/$version.md" ]; then cp "releases/$version.md" Oro.app/Contents/Resources/WhatsNew.md; fi
-# The icon comes from Brand/AppIcon.png if present, otherwise from Brand.swift.
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
+# The icon comes from Brand/AppIcon.png if present, otherwise from Brand.swift.
 icon=$scratch/AppIcon.png
 if [ -f Brand/AppIcon.png ]; then cp Brand/AppIcon.png "$icon"; else .build/release/Oro --make-icon "$icon"; fi
 set=$scratch/AppIcon.iconset

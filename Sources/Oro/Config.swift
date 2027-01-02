@@ -51,9 +51,6 @@ enum Config {
         /// The one file the user edits. ORO_WORDS points `--transcribe` checks at a test list.
         static let words = ProcessInfo.processInfo.environment["ORO_WORDS"].map(URL.init(fileURLWithPath:))
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/oro/words.txt")
-        /// Optional override directory for TinyASR weights (`en-es-it-pt.tzf` and `silero_vad.onnx`).
-        static let tinyAsr = ProcessInfo.processInfo.environment["ORO_TINYASR_DIR"]
-            .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
         /// A fresh folder for downloading one update.
         static func update() -> URL {
             FileManager.default.temporaryDirectory.appendingPathComponent("oro-update-\(UUID().uuidString)")
@@ -81,7 +78,7 @@ enum Config {
         /// The least the tail's timer runs when the main thread was late, for the audio up to the release
         /// to arrive: one buffer of 4800 frames at 48 kHz.
         static let releaseTailFloor: TimeInterval = 0.1
-        /// When the tail ends early. Chosen with `TailReplayTests`: 120 ms of quiet cut words, 150 ms did not.
+        /// When the tail ends early: 120 ms of quiet cut words, 150 ms did not.
         static let tailRule = ReleaseTail.Rule(quiet: 0.15, belowPeak: 35, ceiling: -45)
         /// The longest written text waits for the box it started in to be read.
         static let targetWait: TimeInterval = 0.25
@@ -123,6 +120,8 @@ enum Config {
     enum Paste {
         /// Early looks at the cursor, for quick apps, in time since the text went in.
         static let early: [TimeInterval] = [0.02, 0.05, 0.1]
+        /// Synchronous native AX inserts check the cursor immediately before falling back to `early`.
+        static let directEarly: [TimeInterval] = [0] + early
         /// Then the wait before each further look, and how many there are before giving up.
         static let step: TimeInterval = 0.15
         static let times = 4
@@ -131,6 +130,15 @@ enum Config {
         /// How often held modifier keys are looked at, and how long before giving up.
         static let keysEvery: TimeInterval = 0.012
         static let keysWait: TimeInterval = 1
+        /// Cap for waiting on fn to release, since some keyboards report it late.
+        static let fnKeysWait: TimeInterval = 0.15
+        /// Pacing for synthetic ⌘V events.
+        static let postCopyDelay: TimeInterval = 0.025
+        static let cmdDownToVDown: TimeInterval = 0.005
+        static let vDownToVUp: TimeInterval = 0.010
+        static let vUpToCmdUp: TimeInterval = 0.005
+        /// Wait after confirmed landing before putting the old clipboard back.
+        static let restoreCushion: TimeInterval = 0.080
     }
 
     /// Giving the clipboard back after a paste.
@@ -147,6 +155,8 @@ enum Config {
     enum PasteAgain {
         static let every: TimeInterval = 0.02
         static let wait: TimeInterval = 1
+        /// How long Paste Again waits on nil or fallback reads for a cold Electron box to settle.
+        static let settled: TimeInterval = 0.75
     }
 
     /// Keeping the speech model fast.

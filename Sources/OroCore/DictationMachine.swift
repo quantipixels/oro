@@ -85,8 +85,8 @@ public struct DictationMachine: Sendable {
         case drop(TakeID)
         case openMicrophone(TakeID)
         case closeMicrophone
-        case openSpeechSettings
-        case openGeneralSettings
+        case openModelSettings
+        case openPermissionsSettings
         case stopWaitingForClick
         case readTarget(TakeID)
         /// Start the pause before the second read, then send `targetRetryDue`.
@@ -253,7 +253,7 @@ public struct DictationMachine: Sendable {
         case let .pressed(toggle, micAllowed):
             // Stopping comes first: the model may have started reloading while you spoke.
             if toggle && isListening { return stop() }
-            guard model != .missing else { return abandon() + [.openSpeechSettings] }
+            guard model != .missing else { return abandon() + [.openModelSettings] }
             guard model == .failed, !isListening else { return start(micAllowed: micAllowed) }
             model = .loading
             return start(micAllowed: micAllowed) + [.retryLoad]
@@ -337,8 +337,9 @@ public struct DictationMachine: Sendable {
 
         case let .targetRead(id, editable):
             guard let read = reading[id], read != .retryDue else { return [] }
-            // The second read only runs while you're still speaking.
-            guard read == .first, !editable, listening == id else {
+            let stillActive = listening == id || writing.contains { $0.id == id && !$0.cancelled && $0.text == nil }
+            // The second read stays alive while listening or transcribing.
+            guard read == .first, !editable, stillActive else {
                 reading[id] = nil
                 return []
             }
@@ -346,7 +347,17 @@ public struct DictationMachine: Sendable {
             return [.retryTarget(id)]
 
         case let .targetRetryDue(id):
-            guard reading[id] == .retryDue, listening == id else { return [] }
+            guard reading[id] == .retryDue else { return [] }
+            let stillActive = listening == id || writing.contains { $0.id == id && !$0.cancelled }
+            guard stillActive else {
+                reading[id] = nil
+                return []
+            }
+            // If transcription already finished while waiting to retry, clear reading so deliver() fires now.
+            if writing.contains(where: { $0.id == id && !$0.cancelled && $0.text != nil }) {
+                reading[id] = nil
+                return []
+            }
             reading[id] = .again
             return [.readTarget(id)]
 
@@ -460,7 +471,7 @@ public struct DictationMachine: Sendable {
         guard !isListening else { return [] }
         let before: [Effect] = [.stopWaitingForClick] + endTail()
         guard micAllowed else {
-            return before + abandon() + [.flash(.microphoneNotAllowed), .openGeneralSettings]
+            return before + abandon() + [.flash(.microphoneNotAllowed), .openPermissionsSettings]
         }
         // The microphone is already open, with the audio since key-down, after a hold delay or a toggle tap.
         let kept = captured
@@ -484,7 +495,6 @@ public struct DictationMachine: Sendable {
         guard let id = listening else { return [] }
         listening = nil
         writing.append(Writing(id: id))
-        if reading[id] == .retryDue { reading[id] = nil }
         tail = id
         untoldKept = !modelComing
         let show: Effect = switch restingPill {

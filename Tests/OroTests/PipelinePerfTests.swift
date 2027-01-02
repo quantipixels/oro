@@ -1,4 +1,3 @@
-import AppKit
 import XCTest
 @testable import Oro
 import OroCore
@@ -12,7 +11,12 @@ final class PipelinePerfTests: XCTestCase {
         for i in 0..<8 {
             group.enter()
             queue.async {
-                take.appendSamples([Float](repeating: Float(i), count: 512))
+                let chunk = [Float](repeating: Float(i), count: 512)
+                if i.isMultiple(of: 2) {
+                    take.appendSamples(chunk)
+                } else {
+                    chunk.withUnsafeBufferPointer { take.appendSamples($0) }
+                }
                 group.leave()
             }
         }
@@ -20,8 +24,15 @@ final class PipelinePerfTests: XCTestCase {
 
         let drained = take.drainSamples()
         XCTAssertEqual(drained.count, 8 * 512)
-        XCTAssertTrue(take.samples.isEmpty)
         XCTAssertTrue(take.drainSamples().isEmpty)
+    }
+
+    func testRmsBufferMatchesArraySlice() {
+        let values: [Float] = [0.1, -0.2, 0.5, -0.8, 0.3]
+        let sliceRms = rms(values[...])
+        let bufferRms = values.withUnsafeBufferPointer { rms($0) }
+        XCTAssertEqual(bufferRms, sliceRms, accuracy: 1e-6)
+        XCTAssertEqual(rms(UnsafeBufferPointer<Float>(start: nil, count: 0)), 0)
     }
 
     func testLevelMeterThrottleCoalescesToAnimationCadenceAndKeepsPeak() {

@@ -101,7 +101,7 @@ final class Oro: NSObject, NSApplicationDelegate {
         hotkeyWatchdog?.invalidate()
         stopMenuWaveTimer()
         stopWaitingForClick()
-        outputMute.restore()
+        outputMute.restoreSync()
         send(.quit)  // finished takes still waiting their turn go to History
         history.flush()
     }
@@ -140,7 +140,11 @@ final class Oro: NSObject, NSApplicationDelegate {
         settings.$showPill.sink { [weak self] in self?.overlay.enabled = $0 }.store(in: &watchers)
         settings.$pasteOnLateClick.dropFirst().sink { [weak self] in if !$0 { _ = self?.cancelWaitingForClick() } }.store(in: &watchers)
         // Sent before the setting changes, so a press this ends is released under its own mode.
-        settings.$mode.sink { [weak self] in self?.hotkeys.setToggle($0 == .toggle) }.store(in: &watchers)
+        settings.$mode.sink { [weak self] mode in
+            guard let self else { return }
+            self.hotkeys.setToggle(mode == .toggle)
+            if !self.hotkeys.isWatching { self.startHotkeys() }
+        }.store(in: &watchers)
         settings.$holdDelay.sink { [weak self] in self?.hotkeys.delay = $0 }.store(in: &watchers)
         settings.$listenForWords.sink { [weak self] on in
             guard let self else { return }
@@ -260,6 +264,27 @@ final class Oro: NSObject, NSApplicationDelegate {
                 return
             } catch {
                 guard !Task.isCancelled, settings.model == model, !ready else { return }
+                if model.isTinyAsr, let cacheDir = TinyASR.defaultCacheDirectory() {
+                    let repaired = await Task.detached(priority: .userInitiated) { () -> Bool in
+                        guard let resolved = try? TinyASR.resolve(),
+                              resolved.directory.standardizedFileURL == cacheDir.standardizedFileURL else {
+                            return false
+                        }
+                        return TinyASR.repairCorruptFiles(in: cacheDir)
+                    }.value
+                    guard !Task.isCancelled, settings.model == model, !ready else { return }
+                    if repaired {
+                        log("tinyasr cache corrupt; cleared for repair: \(error.localizedDescription)")
+                        settings.status = "TinyASR files look corrupted. Download them again to repair."
+                        settings.state = .attention
+                        modelIs(.missing)
+                        whenIdle { [weak self] in
+                            guard let self, settings.model == model, !model.isDownloaded else { return }
+                            openSettings(page: .model)
+                        }
+                        return
+                    }
+                }
                 log("could not load \(model.title): \(error.localizedDescription)")
                 settings.status = "Could not load \(model.title): \(error.localizedDescription)"
                 settings.state = .failed
@@ -401,7 +426,10 @@ final class Oro: NSObject, NSApplicationDelegate {
             self.removeHotkeyEscapeMonitor()
             self.settings.recordingHotkey = false
             self.hotkeyRecordingEnded()
-            if let key { self.settings.hotkey = key }
+            if let key {
+                self.settings.hotkey = key
+                if !self.hotkeys.isWatching { self.startHotkeys() }
+            }
         }
     }
 
@@ -431,22 +459,33 @@ final class Oro: NSObject, NSApplicationDelegate {
     /// `stages` are those of the paste that just ended, kept if its text goes on waiting for a click.
     private func send(_ event: DictationMachine.Event, stages: Stages = Stages()) {
         let asking = pending.isWaiting || settings.recordingHotkey
-        for effect in machine.handle(event, pillAsking: asking) { perform(effect, stages: stages) }
+        let effects = machine.handle(event, pillAsking: asking)
+        let playStopAfterRestore = effects.contains(.restoreSound)
+            && effects.contains { $0 == .showWriting || $0 == .showLoading || $0 == .showKeeping }
+        for effect in effects {
+            perform(effect, stages: stages, playStopAfterRestore: playStopAfterRestore)
+        }
     }
 
-    private func perform(_ effect: DictationMachine.Effect, stages: Stages) {
+    private func perform(_ effect: DictationMachine.Effect, stages: Stages, playStopAfterRestore: Bool) {
         switch effect {
         case .create(let id):
-            takes[id] = Take(id: id)
+            let take = Take(id: id)
+            take.targetPid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            if let pid = take.targetPid { Focus.warmWebContent(for: pid) }
+            takes[id] = take
         case .drop(let id):
-            _ = takes.removeValue(forKey: id)?.drainSamples()
+            if let take = takes.removeValue(forKey: id) {
+                take.detachStream()?.cancel()
+                _ = take.drainSamples()
+            }
         case .openMicrophone(let id):
             if let take = takes[id] { openMicrophone(for: take) }
         case .closeMicrophone:
             microphone.close()
-        case .openSpeechSettings:
+        case .openModelSettings:
             openSettings(page: .model)
-        case .openGeneralSettings:
+        case .openPermissionsSettings:
             openSettings(page: .permissions)  // a missing permission
         case .stopWaitingForClick:
             _ = cancelWaitingForClick(forNewTake: true)
@@ -469,21 +508,28 @@ final class Oro: NSObject, NSApplicationDelegate {
         case .showSwitched(let name):
             if !settings.recordingHotkey { show(.switched(name), for: Design.Motion.flash) }
         case .startCues(let id):
-            NSSound(named: Brand.startSound)?.play()
+            Brand.playStartSound()
             DispatchQueue.main.asyncAfter(deadline: .now() + Design.Motion.tone) { [weak self] in
                 if self?.machine.listening == id { self?.outputMute.mute() }
             }
             // Rebuild the word spotter now if words.txt changed, so it's ready when you stop.
             // Detached, so it doesn't wait for the main thread to be free.
             Task.detached(priority: .userInitiated) { [speech, model = settings.model] in await speech.readWords(for: model) }
+            if machine.model == .ready, let take = takes[id] {
+                startStream(for: take)
+            }
         case .markReleased(let id):
             takes[id]?.released = Date()
             takes[id]?.releasedAt = ReleaseTail.releaseTime(
                 event: hotkeys.eventTime, now: ProcessInfo.processInfo.systemUptime)
         case .restoreSound:
-            outputMute.restore()
+            if playStopAfterRestore {
+                outputMute.restore { Brand.playStopSound() }
+            } else {
+                outputMute.restore()
+            }
         case .showWriting, .showLoading, .showKeeping:
-            NSSound(named: Brand.stopSound)?.play()
+            if !playStopAfterRestore { Brand.playStopSound() }
             setModelIcon()
             rest(effect == .showKeeping ? .keeping : effect == .showLoading ? .loading : .writing)
         case .showPill(let pill):
@@ -517,7 +563,8 @@ final class Oro: NSObject, NSApplicationDelegate {
             guard let take = takes[id] else { return }
             log(String(format: "written %.2fs after release", Date().timeIntervalSince(take.released ?? .now)))
             let stages = take.stages  // not `take`, whose audio must not live as long as the paste
-            paster.deliver(text, to: take.target, stages: stages) { [weak self] outcome in
+            let pinnedPid = take.targetPid ?? take.target?.app
+            paster.deliver(text, to: take.target, targetPid: pinnedPid, stages: stages) { [weak self] outcome in
                 self?.send(.pasteEnded(outcome, text: text), stages: stages)
             }
         case .remember(let text):
@@ -551,14 +598,16 @@ final class Oro: NSObject, NSApplicationDelegate {
 
     /// The box you were in when you started is where the text goes, read off the main thread.
     private func readTarget(for take: Take) {
-        let id = take.id, stages = take.stages
+        let id = take.id, stages = take.stages, pinnedPid = take.targetPid
         stages.begin(.targetRead)
         Focus.read(now: true, Focus.current) { [weak self] found in
             stages.end(.targetRead)
             guard let self, let take = takes[id] else { return }
+            // Reject any read from a different PID than the one pinned at keyDown.
+            let accepted = Focus.acceptTarget(found, pinnedPid: pinnedPid)
             // A second read that finds nothing keeps what the first one saw.
-            if take.target?.editable != true { take.target = found ?? take.target }
-            send(.targetRead(id, editable: found?.editable == true))
+            if take.target?.editable != true { take.target = accepted ?? take.target }
+            send(.targetRead(id, editable: accepted?.editable == true))
         }
     }
 
@@ -579,7 +628,7 @@ final class Oro: NSObject, NSApplicationDelegate {
         // The listener's closures run off the main thread; the take is only used back on it.
         nonisolated(unsafe) let failing = take
         microphone.open(input: settings.microphone, listener: MicListener(
-            samples: { chunk in
+            sampleBuffer: { chunk in
                 take.appendSamples(chunk)
                 take.stages.end(.keyToAudio)
             },
@@ -598,7 +647,11 @@ final class Oro: NSObject, NSApplicationDelegate {
             },
             event: { event in
                 switch event {
-                case .opening: take.stages.begin(.microphoneStart)
+                case .opening:
+                    if take.noteMicrophoneOpening() {
+                        take.detachStream()?.cancel()
+                    }
+                    take.stages.begin(.microphoneStart)
                 case .switched(let name):
                     DispatchQueue.main.async { self.send(.microphoneSwitched(id, name)) }
                 case .started: take.stages.end(.microphoneStart)
@@ -640,24 +693,35 @@ final class Oro: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Starts live streaming for `take` when the active backend supports it.
+    private func startStream(for take: Take) {
+        let languages = settings.languages
+        nonisolated(unsafe) let targetTake = take
+        Task.detached(priority: .userInitiated) { [speech] in
+            guard let session = try? await speech.startStream(languages: languages) else { return }
+            if !targetTake.attachStream(session) {
+                session.cancel()
+            }
+        }
+    }
+
     /// Writes what a released take said, after the takes spoken before it.
     private func transcribe(_ take: Take) {
+        let stream = take.detachStream()
         let rawSamples = take.drainSamples()
         let languages = settings.languages
         // A `@Sendable` job, so it runs off the main thread.
         transcriptions.add { [self] in
-            let audio = take.stages.time(.trim) { trimSilence(rawSamples) }
-            guard !audio.isEmpty else {
-                await send(.transcribed(take.id, .silence))
-                return
-            }
-            let transcript: DictationMachine.Transcript
-            do {
-                transcript = .text(try await speech.write(audio, languages: languages, mark: take.stages.mark))
-            } catch {
-                log("transcription failed: \(error.localizedDescription)")
-                transcript = .failed
-            }
+            let transcript = await Take.transcribe(
+                rawSamples: rawSamples,
+                stream: stream,
+                stages: take.stages,
+                trim: trimSilence,
+                batchWrite: { audio, mark in
+                    try await speech.write(audio, languages: languages, mark: mark)
+                },
+                onError: { log($0) }
+            )
             await send(.transcribed(take.id, transcript))
         }
     }
@@ -695,9 +759,9 @@ final class Oro: NSObject, NSApplicationDelegate {
         Focus.read(Focus.current) { [weak self] found in
             guard let self, let found else { return }
             let ours = found.app == ProcessInfo.processInfo.processIdentifier
-            guard let text = pending.clicked(editable: found.editable, secure: found.secure, ours: ours) else { return }
+            guard let text = pending.clicked(editable: found.editable, secure: found.secure != .no, ours: ours) else { return }
             stopWaitingForClick(pasting: true)
-            paster.deliver(text, to: found, stages: clickStages) { [weak self] outcome in
+            paster.deliver(text, to: found, targetPid: found.app, stages: clickStages) { [weak self] outcome in
                 self?.send(.pasteEnded(outcome, text: nil))
             }
         }
@@ -814,7 +878,7 @@ final class Oro: NSObject, NSApplicationDelegate {
         PasteAgain.run(steps, to: app) { [weak self] target in
             guard let self else { return }
             send(.lateClickPasting(requestShown: false))
-            paster.deliver(text, to: target) { [weak self] outcome in
+            paster.deliver(text, to: target, targetPid: target?.app) { [weak self] outcome in
                 self?.send(.pasteEnded(outcome, text: nil))
             }
         }
@@ -822,7 +886,7 @@ final class Oro: NSObject, NSApplicationDelegate {
 
     // MARK: Windows
 
-    @objc func showHistory() {
+    func showHistory() {
         let window = windows.history(history) { [weak self] text, app in
             guard let app = app as? NSRunningApplication else {
                 // There is no app to go back to, so there is no box: the text stays on the clipboard.
@@ -844,7 +908,7 @@ final class Oro: NSObject, NSApplicationDelegate {
     func openSettings(page: SettingsPage?) {
         settings.refreshStartAtLogin()
         settingsSession.open(page)
-        show("\(Brand.name) Settings", closed: { [weak self] in
+        let window = windows.window("\(Brand.name) Settings", closed: { [weak self] in
             self?.cancelHotkeyRecording()
             self?.settingsSession.close()
         }, dress: SettingsView.dress) {
@@ -855,16 +919,11 @@ final class Oro: NSObject, NSApplicationDelegate {
                 editWords: { [weak self] in self?.editWords() },
                 whatsNew: { [weak self] in self?.showCurrentNotes() }))
         }
-    }
-
-    func show<V: View>(_ title: String, closed: @escaping () -> Void = {}, dress: (NSWindow) -> Void = { _ in },
-                       _ view: () -> V) {
-        let window = windows.window(title, closed: closed, dress: dress, view)
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
     }
 
-    @objc func editWords() {
+    func editWords() {
         let folder = Config.Paths.words.deletingLastPathComponent()
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -992,6 +1051,17 @@ if let file = HeadlessOro.path(after: "--transcribe", in: CommandLine.arguments)
 if let folder = HeadlessOro.path(after: "--bench", in: CommandLine.arguments) {
     do {
         print(try await Bench.run(folder: URL(fileURLWithPath: folder)))
+        exit(0)
+    } catch {
+        note("bench failed: \(error.localizedDescription)")
+        exit(1)
+    }
+}
+
+// `Oro --bench-stream folder` times live streaming post-release `finish()` latency and WER.
+if let folder = HeadlessOro.path(after: "--bench-stream", in: CommandLine.arguments) {
+    do {
+        print(try await Bench.run(folder: URL(fileURLWithPath: folder), streaming: true))
         exit(0)
     } catch {
         note("bench failed: \(error.localizedDescription)")

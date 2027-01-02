@@ -84,7 +84,10 @@ final class MenuPanel {
         // Async, as `objectWillChange` comes before the change.
         watcher = changes.merge(with: NotificationCenter.default.publisher(for: AudioHardware.changed).map { _ in })
             .receive(on: DispatchQueue.main)
-            .sink { [weak model] in model?.state = read() }
+            .sink { [weak self, weak model] in
+                guard let self, self.isOpen, let model else { return }
+                model.state = read()
+            }
         screen.present(model)
     }
 
@@ -262,16 +265,38 @@ enum PasteAgain {
     }
 
     static func run(_ steps: Steps = Steps(), to expected: pid_t? = nil, deliver: @escaping (Focus?) -> Void) {
-        look(steps, to: expected, until: steps.now() + Config.PasteAgain.wait, deliver: deliver)
+        let start = steps.now()
+        look(steps, to: expected, settledAt: start + Config.PasteAgain.settled, until: start + Config.PasteAgain.wait, deliver: deliver)
     }
 
-    private static func look(_ steps: Steps, to expected: pid_t?, until: TimeInterval, deliver: @escaping (Focus?) -> Void) {
+    private static func look(_ steps: Steps, to expected: pid_t?, settledAt: TimeInterval, until: TimeInterval, deliver: @escaping (Focus?) -> Void) {
         steps.read { found in
-            if let found, found.app != steps.own, expected.map({ found.app == $0 && found.editable }) ?? true {
-                return deliver(found)
+            let now = steps.now()
+            let settled = now >= settledAt
+            if let found, found.app != steps.own, !found.isFinderDesktop {
+                let matchesApp = expected.map { found.app == $0 } ?? true
+                if matchesApp {
+                    if found.secure == .yes {
+                        return deliver(found)
+                    }
+                    // On nil or fallback reads, wait up to `Config.PasteAgain.settled` for cold Electron to expose an editable element.
+                    if found.editable && !found.isFallback {
+                        return deliver(found)
+                    }
+                    if settled && (expected == nil || found.isFallback || found.editable) {
+                        return deliver(found)
+                    }
+                }
             }
-            guard steps.now() < until else { return deliver(nil) }
-            steps.later { look(steps, to: expected, until: until, deliver: deliver) }
+            guard now < until else {
+                // If timed out on a fallback/non-editable target matching expected app, let Paster decide.
+                if let found, found.app != steps.own, !found.isFinderDesktop,
+                   expected.map({ found.app == $0 }) ?? true {
+                    return deliver(found)
+                }
+                return deliver(nil)
+            }
+            steps.later { look(steps, to: expected, settledAt: settledAt, until: until, deliver: deliver) }
         }
     }
 }

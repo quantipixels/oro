@@ -161,6 +161,7 @@ final class PanelTests: XCTestCase {
         let paste = "\(Brand.name) can’t paste yet", hear = "\(Brand.name) can’t hear you yet"
         XCTAssertEqual(header(ax: .notAllowed, ready: false), .blocked(title: paste, detail: "Accessibility is turned off"))
         XCTAssertEqual(header(ax: .allowedButHotkeyOff), .blocked(title: paste, detail: "Hotkey isn’t running"))
+        XCTAssertEqual(header(ax: .trustedButCantPost), .blocked(title: paste, detail: "Can’t post paste shortcuts"))
         XCTAssertEqual(header(mic: false), .blocked(title: hear, detail: "Microphone is turned off"))
         XCTAssertEqual(header(mic: false, ax: .notAllowed), .blocked(title: paste, detail: "Accessibility is turned off"))
         XCTAssertEqual(state(header: header(mic: false)).actions(open: nil).first, .fix)
@@ -229,12 +230,13 @@ final class PanelTests: XCTestCase {
         var focus: [pid_t?] = []
         var looks = 0
         var boxless = 0  // how many of the first looks find no editable box
+        var isFallback = false
         var steps: PasteAgain.Steps {
             PasteAgain.Steps(own: 1, now: { self.clock }, read: { done in
                 let app = self.focus.count > self.looks ? self.focus[self.looks] : self.focus.last ?? nil
                 self.looks += 1
-                done(app.map { Focus(element: AXUIElementCreateApplication($0), app: $0, editable: self.looks > self.boxless, secure: false,
-                                     native: false, place: nil, window: nil, title: nil) })
+                done(app.map { Focus(element: AXUIElementCreateApplication($0), app: $0, editable: self.looks > self.boxless, secure: .no,
+                                     native: false, place: nil, window: nil, title: nil, isFallback: self.isFallback) })
             }, later: { work in
                 self.clock += 0.125
                 work()
@@ -286,14 +288,15 @@ final class PanelTests: XCTestCase {
         XCTAssertEqual(desk.looks, 3)
     }
 
-    /// The panel names no app: the first one in front is it, box or not.
-    func testPasteAgainFromThePanelSettlesOnItsFirstReading() {
+    /// The panel names no app: on a non-editable/fallback read it waits up to settled (750 ms) for cold Electron.
+    func testPasteAgainFromThePanelWaitsUntilSettledOnFallback() {
         let desk = Desk()
         desk.focus = [2]
         desk.boxless = 9
+        desk.isFallback = true
         var given: [Bool?] = []
         PasteAgain.run(desk.steps) { given.append($0?.editable) }
         XCTAssertEqual(given, [false])
-        XCTAssertEqual(desk.looks, 1)
+        XCTAssertEqual(desk.clock, Config.PasteAgain.settled)
     }
 }

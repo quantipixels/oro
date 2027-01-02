@@ -2,16 +2,16 @@
 
 Oro is offline dictation for the macOS menu bar. Press a hotkey, speak, and the words are pasted at your cursor.
 
-[FluidAudio](https://github.com/FluidInference/FluidAudio) turns speech into text on your Mac with the model you choose: Parakeet v3 (25 languages), Parakeet v2 (English) or Cohere Transcribe 2.0 Nano (14 languages). There is no account or cloud; the network is used only to download models and check for and download updates.
+[TinyASR](https://github.com/dkaraush/tinyasr) (English, ~39 MB) downloads on first launch and turns speech into text on your Mac. For more languages or higher accuracy, [FluidAudio](https://github.com/FluidInference/FluidAudio) models are optional downloads in **Settings → Model & Engine**: Parakeet v3 (25 languages), Parakeet v2 (English) or Cohere Transcribe 2.0 Nano (14 languages). There is no account or cloud; the network is used only to download models and check for and download updates.
 
 ## Install
 
-Oro needs macOS 14 or later.
+Oro needs an Apple Silicon Mac running macOS 14 or later.
 
 1. Download `Oro-<version>.dmg` from [GitHub Releases](https://github.com/quantipixels/oro/releases).
 2. Open it and drag Oro to Applications.
-3. Open Oro.
-4. In Settings → Model & Engine, download a speech model (about 450 MB).
+3. Open Oro. On first launch it prompts you to download TinyASR (~39 MB), then you can start dictating.
+4. Optionally, open **Settings → Model & Engine** to download Parakeet v2/v3 or Cohere Transcribe 2.0 Nano.
 
 ## Permissions
 
@@ -52,7 +52,7 @@ Kubernetes
 um ->
 ```
 
-Fixes match whole words and ignore case. To have Oro also listen for your words as you speak, turn on **Listen for my words** in Settings → Model & Engine (Parakeet models only; downloads a 100 MB helper model).
+Fixes match whole words and ignore case. TinyASR also uses your word list for context biasing with no extra download. On Parakeet models, turn on **Listen for my words** in **Settings → Model & Engine** for acoustic word spotting (downloads a 100 MB helper model).
 
 ## Troubleshooting
 
@@ -84,16 +84,14 @@ It signs with `ORO_SIGN_IDENTITY` if set, else your Apple Development certificat
 
 - No cloud or account: speech is turned into text on your Mac.
 - macOS only.
-- No build on every change. Oro is built when it's released.
 - Not an editor, notes app or meeting recorder: Oro writes into whatever app you're using.
 - No plugins or scripting.
 
-## Design and code
+## Code
 
-- [DESIGN.md](DESIGN.md): how Oro looks and why, and where its values live.
 - [CODING_STANDARDS.md](CODING_STANDARDS.md): what a reviewer checks.
-- To replace the drawn app icon, put a 1024×1024 `AppIcon.png` in `Brand/`.
+- To replace the drawn app icon, create `Brand/` and put a 1024×1024 `AppIcon.png` in it.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

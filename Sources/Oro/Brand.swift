@@ -8,8 +8,6 @@ enum Brand {
 
     /// Oro's colour. It means "listening" and nothing else.
     static let accent = NSColor(srgbRed: 0.94, green: 0.42, blue: 0.61, alpha: 1)       // rose #F06C9B
-    /// The darker rose that outlines the listening dot on a light window.
-    static let windowAccentLight = NSColor(srgbRed: 176 / 255, green: 18 / 255, blue: 74 / 255, alpha: 1)   // #B0124A
 
     // The app icon: a gradient down the tile, a rim of light, and the wave-and-cursor mark.
     static let iconTop = NSColor(srgbRed: 0x75 / 255, green: 0x30 / 255, blue: 0x64 / 255, alpha: 1)      // #753064
@@ -23,9 +21,20 @@ enum Brand {
     static let downloadSymbol = "arrow.down.circle"
     static let errorSymbol = "exclamationmark.triangle"
 
-    // System sounds played when listening starts and stops.
+    // System sounds played when listening starts and stops (preloaded to avoid disk I/O per take).
     static let startSound = "Tink"
     static let stopSound = "Pop"
+    private static let startSoundEffect: NSSound? = NSSound(named: startSound)
+    private static let stopSoundEffect: NSSound? = NSSound(named: stopSound)
+
+    static func playStartSound() { play(startSoundEffect) }
+    static func playStopSound() { play(stopSoundEffect) }
+
+    private static func play(_ sound: NSSound?) {
+        guard let sound else { return }
+        if sound.isPlaying { sound.stop() }
+        sound.play()
+    }
 
     /// Pre-cached menu-bar images for listening and ready states (steps 0...menuWaveMaxStep).
     static let listeningBarImages: [NSImage] = (0...Config.Recording.menuWaveMaxStep).map { step in
@@ -49,7 +58,7 @@ enum Brand {
         func waveY(_ y: CGFloat) -> CGFloat { 8 + (y - 8) * scale }
 
         let image = NSImage(size: NSSize(width: 19, height: 16), flipped: true) { _ in
-            (listening ? Status.listening.nsColor : .black).setStroke()
+            (listening ? Brand.accent : .black).setStroke()
 
             let wave = NSBezierPath()
             wave.lineWidth = 2.2

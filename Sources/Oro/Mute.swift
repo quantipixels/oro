@@ -6,29 +6,48 @@ import Dispatch
 /// device alone when it has no mute switch.
 /// When the output changes mid-dictation (headphones unplugged), the old
 /// device is unmuted and the new one muted under the same rules.
-final class OutputMute {
+final class OutputMute: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "Oro.outputMute", qos: .userInitiated)
     private var muted: AudioDeviceID?
     private var active = false
     private var listener: AudioObjectPropertyListenerBlock?
 
     func mute() {
-        guard !active else { return }
-        active = true
-        muteCurrent()
-        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            guard let self, active else { return }
-            unmuteOwned()
+        queue.async { [self] in
+            guard !active else { return }
+            active = true
             muteCurrent()
+            let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                guard let self, active else { return }
+                unmuteOwned()
+                muteCurrent()
+            }
+            self.listener = listener
+            AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &Self.outputAddress, queue, listener)
         }
-        self.listener = listener
-        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &Self.outputAddress, .main, listener)
     }
 
-    func restore() {
+    func restore(completion: (@MainActor @Sendable () -> Void)? = nil) {
+        queue.async { [self] in
+            restoreLocked()
+            if let completion {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { completion() }
+                }
+            }
+        }
+    }
+
+    /// Blocks until mute is restored; used only during app termination.
+    func restoreSync() {
+        queue.sync { restoreLocked() }
+    }
+
+    private func restoreLocked() {
         guard active else { return }
         active = false
         if let listener {
-            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &Self.outputAddress, .main, listener)
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &Self.outputAddress, queue, listener)
         }
         listener = nil
         unmuteOwned()

@@ -298,6 +298,7 @@ final class MicrophoneTests: XCTestCase {
         let done = expectation(description: "closed")
         rig.microphone.close { done.fulfill() }
         wait(for: [done], timeout: 2)
+        rig.settle()
     }
 
     private func pause(_ seconds: TimeInterval) {
@@ -369,7 +370,6 @@ final class MicrophoneTests: XCTestCase {
             let worst = samples[first..<last].map { abs($0 - span.level) }.max()!
             XCTAssertLessThan(worst, 0.004, "span \(index)")
         }
-        print("A1: \(samples.count) samples, expected \(expected)")
     }
 
     private func heardTone(_ hertz: Double, rate: Double, chunks: [Int]) -> [Float] {
@@ -395,7 +395,6 @@ final class MicrophoneTests: XCTestCase {
             XCTAssertEqual(Double(streamed.count), Double(whole.count), accuracy: 1, "\(rate)")
             let worst = zip(streamed, whole).map { abs($0 - $1) }.max()!
             XCTAssertLessThan(worst, 0.001, "\(rate)")
-            print("A2: \(rate) Hz, streamed \(streamed.count), one-shot \(whole.count), worst difference \(worst)")
         }
     }
 
@@ -408,12 +407,6 @@ final class MicrophoneTests: XCTestCase {
         }
         for hertz in [9_000.0, 10_000, 12_000] {
             let new = decibels(heardTone(hertz, rate: 48_000, chunks: Array(repeating: 2048, count: 12)))
-            let converter = AudioConverter()  // as before: each tap buffer converted on its own
-            var old: [Float] = []
-            for index in 0..<12 {
-                old += try converter.resampleBuffer(pcm(48_000, 2048) { tone(hertz, rate: 48_000, at: index * 2048 + $1) })
-            }
-            print("A3: \(Int(hertz)) Hz, old \(decibels(old)) dB, new \(new) dB")
             XCTAssertLessThan(new, -40, "\(hertz)")
         }
     }
@@ -792,6 +785,31 @@ final class MicrophoneTests: XCTestCase {
             _ = tap.finish()
             XCTAssertEqual(heard.samples.count, expected, "\(failures) failures")
         }
+    }
+
+    func testTapConverterReusesBuffersWithSampleBufferListener() {
+        final class Collector: @unchecked Sendable {
+            var samples: [Float] = []
+            var levels: [Float] = []
+        }
+        let collector = Collector()
+        let listener = MicListener(
+            sampleBuffer: { buffer in
+                collector.samples.append(contentsOf: buffer)
+            },
+            level: { collector.levels.append($0) }
+        )
+        let tap = TapConverter(sampleRate: 16_000, tailRule: rule, log: { _ in }, listener: listener)
+        // Small then larger then smaller resampled stereo chunks, plus mono pass-through.
+        tap.feed(pcm(48_000, 1200, channels: 2) { ch, _ in ch == 0 ? 0.2 : -0.9 }, at: captured(0))
+        tap.feed(pcm(48_000, 9600, channels: 2) { ch, _ in ch == 0 ? 0.4 : -0.9 }, at: captured(0.025))
+        tap.feed(pcm(48_000, 600, channels: 4) { ch, _ in [0.4, 0.0, 0.2, 0.4][ch] }, at: captured(0.225))
+        tap.feed(pcm(16_000, 400, channels: 1) { _, _ in 0.6 }, at: captured(0.2375))
+        let total = tap.finish()
+        XCTAssertEqual(collector.samples.count, total)
+        XCTAssertEqual(Double(total), Double(1200 + 9600 + 600) / 3.0 + 400, accuracy: 2)
+        XCTAssertFalse(collector.levels.isEmpty)
+        XCTAssertEqual(Array(collector.samples.suffix(400)), [Float](repeating: 0.6, count: 400))
     }
 
     /// The real engine, never started: nothing is recorded.

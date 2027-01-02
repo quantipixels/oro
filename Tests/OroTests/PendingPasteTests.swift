@@ -4,7 +4,7 @@ import OroCore
 
 final class PendingPasteTests: XCTestCase {
     private var time = Date(timeIntervalSince1970: 1_000)
-    private let noField = Paster.Outcome.kept("No text field · text is on the clipboard")
+    private let noField = PasteOutcome.kept("No text field · text is on the clipboard")
 
     private func make() -> PendingPaste { PendingPaste(window: 15, now: { self.time }) }
 

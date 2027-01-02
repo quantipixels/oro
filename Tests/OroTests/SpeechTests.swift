@@ -43,7 +43,7 @@ final class SpeechTests: XCTestCase {
 
     /// A model that writes its own name, through the spotter when it is given one.
     private static func model(_ name: String) -> Backend {
-        Backend(spots: true) { audio, _, spotter, mark in
+        Backend(spots: true) { audio, _, spotter, _, mark in
             return await spotter?(name, [], audio, mark) ?? name
         } warmUp: { _ in }
     }
@@ -132,5 +132,91 @@ final class SpeechTests: XCTestCase {
         let texts = [try await first.value, try await second.value]
         XCTAssertEqual(texts, ["v3 boosted", "v3 boosted"])
         XCTAssertEqual(builds.withLock { $0 }, 1)
+    }
+
+    func testContextTermsArePassedWithoutWordSpotterAndExcludeDeletions() async throws {
+        try "postgres -> PostgreSQL\num ->\nKubernetes\n".write(to: list, atomically: true, encoding: .utf8)
+        let seen = OSAllocatedUnfairLock(initialState: [String]())
+        let backend = Backend(spots: false) { _, _, _, terms, _ in
+            seen.withLock { $0 = terms }
+            return "ok"
+        } warmUp: { _ in }
+        let speech = Speech(words: list, listening: false, load: { _ in backend })
+        try await speech.load(.tinyAsr)
+        let text = try await speech.write([0])
+        XCTAssertEqual(text, "ok")
+        XCTAssertEqual(seen.withLock { $0 }, ["Kubernetes", "PostgreSQL"])
+    }
+
+    func testWriteAndWarmUpThrowBeforeAModelIsLoaded() async {
+        let speech = speech()
+        do {
+            _ = try await speech.write([0])
+            XCTFail("expected write to throw before load")
+        } catch let error as SpeechError {
+            XCTAssertEqual(error, .modelNotLoaded)
+        } catch {
+            XCTFail("unexpected error: \(error)")
+        }
+        do {
+            try await speech.warmUp()
+            XCTFail("expected warmUp to throw before load")
+        } catch let error as SpeechError {
+            XCTAssertEqual(error, .modelNotLoaded)
+        } catch {
+            XCTFail("unexpected error: \(error)")
+        }
+    }
+
+    func testStartStreamReturnsNilForBatchBackendAndAppliesWordFixesForStreamingBackend() async throws {
+        try "meeting -> standup\nKubernetes\n".write(to: list, atomically: true, encoding: .utf8)
+
+        let batchSpeech = speech()
+        try await batchSpeech.load(.v3)
+        let batchSession = try await batchSpeech.startStream()
+        XCTAssertNil(batchSession)
+
+        let events = OSAllocatedUnfairLock(initialState: [String]())
+        let streamBackend = Backend(
+            spots: false,
+            stream: StreamingBackend(
+                start: { id, _, terms in
+                    events.withLock { $0.append("start:\(id):\(terms.joined(separator: ","))") }
+                },
+                push: { id, samples in
+                    events.withLock { $0.append("push:\(id):\(samples.count)") }
+                },
+                flush: {
+                    events.withLock { $0.append("flush") }
+                },
+                finish: { id, endSilence, _ in
+                    events.withLock { $0.append("finish:\(id):\(endSilence)") }
+                    return "  join the meeting  "
+                },
+                cancel: { id in
+                    events.withLock { $0.append("cancel:\(id)") }
+                }
+            ),
+            write: { _, _, _, _, _ in "batch" },
+            warmUp: { _ in }
+        )
+        let streamingSpeech = Speech(words: list, listening: false, endSilence: 4800, load: { _ in streamBackend })
+        try await streamingSpeech.load(.tinyAsr)
+
+        let firstStream = try await streamingSpeech.startStream()
+        let session = try XCTUnwrap(firstStream)
+        session.push([0.1, 0.2, 0.3])
+        await session.flush()
+        let text = try await session.finish()
+        XCTAssertEqual(text, "join the standup")
+
+        let secondStream = try await streamingSpeech.startStream()
+        let second = try XCTUnwrap(secondStream)
+        second.cancel()
+
+        XCTAssertEqual(
+            events.withLock { $0 },
+            ["start:1:Kubernetes,standup", "push:1:3", "flush", "finish:1:4800", "start:2:Kubernetes,standup", "cancel:2"]
+        )
     }
 }

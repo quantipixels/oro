@@ -79,7 +79,6 @@ final class OverlayModel: ObservableObject {
             case .hotkeyPrompt: .exclamation
             case .message(let status, _):
                 switch status {
-                case .listening: .wave
                 case .writing, .downloading: .lines
                 case .done: .tick
                 case .attention, .failed: .exclamation

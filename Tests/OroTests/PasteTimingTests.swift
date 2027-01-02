@@ -134,4 +134,37 @@ final class PasteTimingTests: XCTestCase {
         XCTAssertEqual(result.up, false)
         XCTAssertEqual(result.after, 1008)
     }
+
+    // Negative test 7: Short-paste bounds (counts 1–4) and zero-delta char count.
+    func testShortPasteCursorSlackAndZeroDeltaCharCount() {
+        XCTAssertEqual(Poll.cursorSlack(count: 1), 0)
+        XCTAssertEqual(Poll.cursorSlack(count: 2), 0)
+        XCTAssertEqual(Poll.cursorSlack(count: 3), 1)
+        XCTAssertEqual(Poll.cursorSlack(count: 4), 2)
+        XCTAssertEqual(Poll.cursorSlack(count: 20), 2)
+
+        // count 1: 0-move must NOT confirm
+        XCTAssertFalse(Poll.cursorMatches(before: 10, after: 10, count: 1))
+        XCTAssertTrue(Poll.cursorMatches(before: 10, after: 11, count: 1))
+
+        // count 2: 0-move and 1-unit move must NOT confirm
+        XCTAssertFalse(Poll.cursorMatches(before: 10, after: 10, count: 2))
+        XCTAssertFalse(Poll.cursorMatches(before: 10, after: 11, count: 2))
+        XCTAssertTrue(Poll.cursorMatches(before: 10, after: 12, count: 2))
+
+        // count 3: 0-move and 1-unit move must NOT confirm; 2-unit move is within slack 1
+        XCTAssertFalse(Poll.cursorMatches(before: 10, after: 10, count: 3))
+        XCTAssertFalse(Poll.cursorMatches(before: 10, after: 11, count: 3))
+        XCTAssertTrue(Poll.cursorMatches(before: 10, after: 12, count: 3))
+
+        // count 4: 0-move and 1-unit move must NOT confirm; 2-unit move is within slack 2
+        XCTAssertFalse(Poll.cursorMatches(before: 10, after: 10, count: 4))
+        XCTAssertFalse(Poll.cursorMatches(before: 10, after: 11, count: 4))
+        XCTAssertTrue(Poll.cursorMatches(before: 10, after: 12, count: 4))
+
+        // count == selectedLength -> nil (unchecked, must NOT confirm Pasted)
+        XCTAssertNil(Poll.charCountMatches(before: 50, after: 50, count: 5, selectedLength: 5))
+        XCTAssertEqual(Poll.charCountMatches(before: 50, after: 53, count: 5, selectedLength: 2), true)
+        XCTAssertEqual(Poll.charCountMatches(before: 50, after: 50, count: 5, selectedLength: 2), false)
+    }
 }
